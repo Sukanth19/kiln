@@ -1,0 +1,220 @@
+#include "bot.h"
+#include "input.h"
+#include "mesh_data.h"
+#include "world.h"
+#include <cstdio>
+#include <sstream>
+
+using namespace kiln;
+
+static int failures = 0;
+#define CHECK(x) \
+    do { \
+        if (!(x)) { std::printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #x); ++failures; } \
+    } while (0)
+
+static bool near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) < eps; }
+static bool near(Vec3 a, Vec3 b, float eps = 1e-3f) { return length(a - b) < eps; }
+
+template <class Fn>
+static std::string errorOf(Fn&& fn) {
+    try { fn(); } catch (const std::exception& e) { return e.what(); }
+    return "";
+}
+
+static void testMath() {
+    CHECK(near(cross({1, 0, 0}, {0, 1, 0}), {0, 0, 1}));
+    Quat q = Quat::axisAngle({0, 1, 0}, kPi / 2);
+    CHECK(near(transformPoint(compose({1, 2, 3}, q, {2, 2, 2}), {1, 0, 0}), {1, 2, 1}));
+    Mat4 view = lookAt({0, 0, 5}, {0, 0, 0}, {0, 1, 0});
+    CHECK(near(transformPoint(view, {0, 0, 0}), {0, 0, -5}));
+    Mat4 p = perspective(radians(60), 1.5f, 0.1f, 100);
+    CHECK(near(transformPoint(p, {0, 0, -0.1f}).z, -1));
+    CHECK(near(transformPoint(p, {0, 0, -100}).z, 1));
+    CHECK(near(normalize(Vec3{}), {}));
+}
+
+static void testEcs() {
+    struct A { int v = 0; };
+    struct B { int v = 0; };
+    Registry r;
+    Entity e[10];
+    for (int i = 0; i < 10; ++i) {
+        e[i] = r.create();
+        r.add(e[i], A{i});
+        if (i % 2) r.add(e[i], B{i * 10});
+    }
+    int sum = 0;
+    r.each<A, B>([&](Entity, A& a, B& b) { CHECK(b.v == a.v * 10); sum += a.v; });
+    CHECK(sum == 1 + 3 + 5 + 7 + 9);
+
+    r.destroy(e[3]);
+    CHECK(!r.alive(e[3]) && r.count() == 9 && !r.tryGet<A>(e[3]));
+    Entity reused = r.create();
+    CHECK(reused.index == e[3].index && !(reused == e[3]));
+    CHECK(!r.has<A>(reused));                     // nothing left over
+    r.destroy(e[3]);                              // a stale handle does nothing
+    CHECK(r.alive(reused));
+    for (int i : {0, 5, 9}) CHECK(r.get<A>(e[i]).v == i);  // survived the swap
+
+    int visited = 0;
+    r.each<A>([&](Entity x, A&) { ++visited; r.destroy(x); });
+    CHECK(visited == 9 && r.count() == 1);
+}
+
+static Entity addBody(Registry& r, Vec3 p, Collider c, bool isDynamic) {
+    Entity e = r.create();
+    r.add(e, Transform::at(p));
+    r.add(e, c);
+    if (isDynamic) r.add(e, RigidBody{});
+    return e;
+}
+
+static void testPhysics() {
+    constexpr float dt = 1.0f / 120;
+    {   // a ball and a stack of boxes come to rest on the floor
+        Registry r;
+        Physics physics;
+        addBody(r, {0, -0.5f, 0}, Collider::box({40, 1, 40}), false);
+        Entity ball = addBody(r, {5, 3, 0}, Collider::sphere(0.5f), true);
+        Entity box[4];
+        for (int i = 0; i < 4; ++i) box[i] = addBody(r, {0, 0.6f + float(i) * 1.1f, 0}, Collider::box({1, 1, 1}), true);
+        for (int i = 0; i < 600; ++i) physics.step(r, dt);
+        CHECK(near(r.get<Transform>(ball).position, {5, 0.5f, 0}, 0.02f));
+        for (int i = 0; i < 4; ++i) {
+            CHECK(near(r.get<Transform>(box[i]).position, {0, 0.5f + float(i), 0}, 0.06f));
+            CHECK(length(r.get<RigidBody>(box[i]).velocity) < 0.05f);
+        }
+    }
+    {   // friction turns sliding into rolling: v = w r, and 5/7 of the speed is left
+        Registry r;
+        Physics physics;
+        addBody(r, {0, -0.5f, 0}, Collider::box({200, 1, 10}), false);
+        Entity ball = addBody(r, {0, 0.5f, 0}, Collider::sphere(0.5f), true);
+        r.get<RigidBody>(ball).velocity = {7, 0, 0};
+        for (int i = 0; i < 240; ++i) physics.step(r, dt);
+        RigidBody& b = r.get<RigidBody>(ball);
+        CHECK(near(b.velocity.x, 5, 0.1f));
+        CHECK(near(b.angularVelocity.z, -b.velocity.x / 0.5f, 0.1f));
+    }
+    {   // equal balls with full bounce swap speeds
+        Registry r;
+        Physics physics;
+        physics.gravity = {};
+        Entity a = addBody(r, {-2, 0, 0}, Collider::sphere(0.5f), true);
+        Entity b = addBody(r, {0, 0, 0}, Collider::sphere(0.5f), true);
+        r.get<RigidBody>(a).velocity = {4, 0, 0};
+        r.get<RigidBody>(a).restitution = 1;
+        for (int i = 0; i < 120; ++i) physics.step(r, dt);
+        CHECK(near(r.get<RigidBody>(a).velocity, {}, 0.01f));
+        CHECK(near(r.get<RigidBody>(b).velocity, {4, 0, 0}, 0.01f));
+    }
+    {   // triggers report but do not push
+        Registry r;
+        Physics physics;
+        physics.gravity = {};
+        addBody(r, {0, 0, 0}, Collider::box({1, 1, 1}, true), false);
+        Entity ball = addBody(r, {-3, 0, 0}, Collider::sphere(0.5f), true);
+        r.get<RigidBody>(ball).velocity = {6, 0, 0};
+        int touching = 0;
+        for (int i = 0; i < 120; ++i) {
+            physics.step(r, dt);
+            touching += !physics.contacts().empty();
+        }
+        CHECK(touching > 10 && near(r.get<RigidBody>(ball).velocity, {6, 0, 0}));
+    }
+    {   // sweep and prune finds exactly the pairs that a brute force check finds
+        Registry r;
+        Physics physics;
+        physics.gravity = {};
+        std::vector<Vec3> at;
+        unsigned seed = 7;
+        auto random = [&] { seed = seed * 1103515245u + 12345u; return float(seed >> 16 & 0x7fff) / 32768.0f * 8; };
+        for (int i = 0; i < 200; ++i) {
+            float x = random(), y = random(), z = random();
+            at.push_back({x, y, z});
+            addBody(r, at.back(), Collider::sphere(0.5f), true);
+        }
+        size_t expected = 0;
+        for (size_t i = 0; i < at.size(); ++i)
+            for (size_t j = i + 1; j < at.size(); ++j) expected += length(at[i] - at[j]) < 1.0f;
+        physics.step(r, dt);
+        CHECK(expected > 20 && physics.contacts().size() == expected);
+    }
+}
+
+static void testFiles() {
+    std::istringstream good("# comment\n\nbox 1 2 3 size=4,5,6 speed=1.5 # more\n");
+    auto scene = parseScene(good);
+    CHECK(scene.size() == 1 && scene[0].kind == "box" && scene[0].line == 3);
+    CHECK(near(scene[0].vec3("size", {}), {4, 5, 6}) && near(scene[0].number("speed", 0), 1.5f));
+    CHECK(near(scene[0].number("missing", 9), 9));
+    std::istringstream noPosition("gem 0 0 0\ngem 1 2\n"), badValue("gem 0 0 0 size=1,2");
+    CHECK(errorOf([&] { parseScene(noPosition); }).find("line 2") == 0);
+    auto bad = parseScene(badValue);
+    CHECK(errorOf([&] { bad[0].vec3("size", {}); }).find("line 1") == 0);
+
+    std::istringstream quad("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n");
+    MeshData mesh = parseObj(quad);
+    CHECK(mesh.vertices.size() == 6 && near(mesh.vertices[0].normal, {0, 0, 1}));
+    std::istringstream outOfRange("v 0 0 0\nf 1 2 3\n");
+    CHECK(errorOf([&] { parseObj(outOfRange); }).find("line 2") == 0);
+
+    // Built in meshes: wound counter clockwise seen from outside, or they get culled.
+    for (const MeshData& m : {makeCube(), makeSphere()})
+        for (size_t i = 0; i < m.vertices.size(); i += 3) {
+            const Vertex* v = &m.vertices[i];
+            Vec3 face = cross(v[1].position - v[0].position, v[2].position - v[0].position);
+            if (length(face) > 1e-6f) CHECK(dot(face, v[0].normal) > 0);
+        }
+}
+
+static void testInput() {
+    Input input;
+    input.bind("jump", {SDL_SCANCODE_SPACE, SDL_SCANCODE_J});
+    input.bind("left", {SDL_SCANCODE_A});
+    input.bind("right", {SDL_SCANCODE_D});
+    auto key = [&](SDL_Scancode code, bool isDown) {
+        SDL_Event e{};
+        e.type = isDown ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        e.key.scancode = code;
+        input.handle(e);
+    };
+    key(SDL_SCANCODE_J, true);
+    key(SDL_SCANCODE_A, true);
+    CHECK(input.held("jump") && input.pressed("jump") && !input.held("unknown"));
+    CHECK(near(input.axis("left", "right"), -1));
+    input.beginFrame();
+    CHECK(input.held("jump") && !input.pressed("jump"));  // only new on the first frame
+    key(SDL_SCANCODE_J, false);
+    CHECK(!input.held("jump"));
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    input.handle(lost);
+    CHECK(!input.held("left"));
+}
+
+static void testLevels() {
+    for (int level = 1; level <= 3; ++level) {
+        auto scene = loadScene(KILN_ASSET_DIR "/levels/level" + std::to_string(level) + ".scene");
+        World world(scene, [](const std::string&) { return MeshHandle{0}; });
+        Bot bot;
+        while (!world.won && world.time < 120) world.step(bot.think(world), 1.0f / 120);
+        Vec3 p = world.registry.get<Transform>(world.player).position;
+        std::printf("level %d: %s in %.1f s, %d falls, %d gems left, ball at %.1f %.1f %.1f\n", level,
+                    world.won ? "won" : "NOT won", double(world.time), world.falls, world.gemsLeft, double(p.x),
+                    double(p.y), double(p.z));
+        CHECK(world.won);
+    }
+}
+
+int main() {
+    testMath();
+    testEcs();
+    testPhysics();
+    testFiles();
+    testInput();
+    testLevels();
+    std::puts(failures ? "FAILED" : "all tests passed");
+    return failures != 0;
+}

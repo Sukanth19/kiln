@@ -1,0 +1,27 @@
+# first roll: one jump, one pile of crates
+player 0 1 0
+platform 0 -0.5 -4   size=8,1,16
+gem -2 0.7 -4
+gem 2 0.7 -8
+
+platform 0 -0.5 -20  size=7,1,12
+crate -1.1 0.5 -20
+crate 0 0.5 -20
+crate 1.1 0.5 -20
+crate -0.55 1.5 -20
+crate 0.55 1.5 -20
+gem 0 0.7 -24
+
+platform 0 -0.5 -34  size=8,1,12  color=0.42,0.58,0.52
+gem -2.5 0.7 -32
+goal 0 0.05 -37
+
+waypoint -2 0 -4
+waypoint 2 0 -8
+waypoint 0.5 0 -11 jump=1
+waypoint 2.8 0 -18
+waypoint 2.6 0 -22
+waypoint 0 0 -24
+waypoint 0 0 -25.2 jump=1
+waypoint -2.5 0 -32
+waypoint 0 0 -37

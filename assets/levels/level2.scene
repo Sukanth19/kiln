@@ -1,0 +1,29 @@
+# ferries: ride two moving platforms, the second one goes up
+player 0 1 0
+platform 0 -0.5 -2   size=7,1,10
+gem 2 0.7 -3
+
+platform 0 -0.5 -9.1 size=4,1,4 to=0,-0.5,-19 speed=4 pause=2 color=0.65,0.55,0.35
+gem 0 0.7 -14
+
+platform 0 -0.5 -25  size=7,1,7.8
+gem -2 0.7 -26
+
+platform 5.6 -0.5 -25 size=4,1,4 to=5.6,3.5,-25 speed=2 pause=2 color=0.65,0.55,0.35
+
+platform 12 3.5 -25  size=8.6,1,7 color=0.42,0.58,0.52
+gem 12 4.7 -27
+goal 14 4.05 -25
+
+waypoint 2 0 -3
+waypoint 0 0 -5.5
+waypoint 0 -0.5 -9.1 board=1
+waypoint 0 -0.5 -19 ride=1
+waypoint 0 0 -23
+waypoint -2 0 -26
+waypoint 2 0 -25
+waypoint 5.6 -0.5 -25 board=1
+waypoint 5.6 3.5 -25 ride=1
+waypoint 10 4 -25
+waypoint 12 4 -27
+waypoint 14 4 -25

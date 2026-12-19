@@ -1,0 +1,432 @@
+#include "renderer.h"
+#include <GL/glcorearb.h>
+#include <SDL3/SDL.h>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+// Opengl functions have to be looked up at runtime. This list is the loader.
+#define KILN_GL(X) \
+    X(ActiveTexture, ACTIVETEXTURE) X(AttachShader, ATTACHSHADER) X(BindBuffer, BINDBUFFER) \
+    X(BindFramebuffer, BINDFRAMEBUFFER) X(BindTexture, BINDTEXTURE) X(BindVertexArray, BINDVERTEXARRAY) \
+    X(BlendFunc, BLENDFUNC) X(BufferData, BUFFERDATA) X(CheckFramebufferStatus, CHECKFRAMEBUFFERSTATUS) \
+    X(Clear, CLEAR) X(CompileShader, COMPILESHADER) X(CreateProgram, CREATEPROGRAM) \
+    X(CreateShader, CREATESHADER) X(CullFace, CULLFACE) X(DeleteBuffers, DELETEBUFFERS) \
+    X(DeleteFramebuffers, DELETEFRAMEBUFFERS) X(DeleteProgram, DELETEPROGRAM) X(DeleteShader, DELETESHADER) \
+    X(DeleteTextures, DELETETEXTURES) X(DeleteVertexArrays, DELETEVERTEXARRAYS) X(DepthMask, DEPTHMASK) \
+    X(Disable, DISABLE) X(DrawArrays, DRAWARRAYS) X(DrawArraysInstanced, DRAWARRAYSINSTANCED) \
+    X(DrawBuffer, DRAWBUFFER) X(Enable, ENABLE) X(EnableVertexAttribArray, ENABLEVERTEXATTRIBARRAY) \
+    X(FramebufferTexture2D, FRAMEBUFFERTEXTURE2D) X(GenBuffers, GENBUFFERS) \
+    X(GenFramebuffers, GENFRAMEBUFFERS) X(GenTextures, GENTEXTURES) X(GenVertexArrays, GENVERTEXARRAYS) \
+    X(GetProgramInfoLog, GETPROGRAMINFOLOG) X(GetProgramiv, GETPROGRAMIV) X(GetShaderInfoLog, GETSHADERINFOLOG) \
+    X(GetShaderiv, GETSHADERIV) X(GetUniformLocation, GETUNIFORMLOCATION) X(LinkProgram, LINKPROGRAM) \
+    X(PixelStorei, PIXELSTOREI) X(ReadBuffer, READBUFFER) X(ReadPixels, READPIXELS) \
+    X(ShaderSource, SHADERSOURCE) X(TexImage2D, TEXIMAGE2D) X(TexParameterfv, TEXPARAMETERFV) \
+    X(TexParameteri, TEXPARAMETERI) X(Uniform1f, UNIFORM1F) X(Uniform1i, UNIFORM1I) X(Uniform2f, UNIFORM2F) \
+    X(Uniform3f, UNIFORM3F) X(Uniform3fv, UNIFORM3FV) X(Uniform4fv, UNIFORM4FV) \
+    X(UniformMatrix4fv, UNIFORMMATRIX4FV) X(UseProgram, USEPROGRAM) X(VertexAttribDivisor, VERTEXATTRIBDIVISOR) \
+    X(VertexAttribPointer, VERTEXATTRIBPOINTER) X(Viewport, VIEWPORT)
+
+namespace kiln {
+namespace {
+
+#define X(name, upper) PFNGL##upper##PROC gl##name = nullptr;
+KILN_GL(X)
+#undef X
+
+void loadGl() {
+#define X(name, upper) \
+    gl##name = reinterpret_cast<PFNGL##upper##PROC>(SDL_GL_GetProcAddress("gl" #name)); \
+    if (!gl##name) throw std::runtime_error("opengl function missing: gl" #name);
+    KILN_GL(X)
+#undef X
+}
+
+constexpr int kShadowSize = 2048;
+constexpr float kShadowRange = 28.0f;  // half size of the lit area, world units
+constexpr int kMaxLights = 8;          // must match scene.frag
+const Vec3 kSun = normalize(Vec3{0.45f, 1.0f, 0.3f});  // direction towards the sun
+
+// Classic 5x7 font, ascii 32 to 90. One byte per column, lowest bit on top.
+constexpr unsigned char kFont[][5] = {
+    {0, 0, 0, 0, 0}, {0, 0, 0x5F, 0, 0}, {0, 7, 0, 7, 0}, {0x14, 0x7F, 0x14, 0x7F, 0x14},
+    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, {0x23, 0x13, 8, 0x64, 0x62}, {0x36, 0x49, 0x56, 0x20, 0x50}, {0, 8, 7, 3, 0},
+    {0, 0x1C, 0x22, 0x41, 0}, {0, 0x41, 0x22, 0x1C, 0}, {0x2A, 0x1C, 0x7F, 0x1C, 0x2A}, {8, 8, 0x3E, 8, 8},
+    {0, 0x80, 0x70, 0x30, 0}, {8, 8, 8, 8, 8}, {0, 0, 0x60, 0x60, 0}, {0x20, 0x10, 8, 4, 2},
+    {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0, 0x42, 0x7F, 0x40, 0}, {0x72, 0x49, 0x49, 0x49, 0x46},
+    {0x21, 0x41, 0x49, 0x4D, 0x33}, {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
+    {0x3C, 0x4A, 0x49, 0x49, 0x31}, {0x41, 0x21, 0x11, 9, 7}, {0x36, 0x49, 0x49, 0x49, 0x36},
+    {0x46, 0x49, 0x49, 0x29, 0x1E}, {0, 0, 0x14, 0, 0}, {0, 0x40, 0x34, 0, 0}, {0, 8, 0x14, 0x22, 0x41},
+    {0x14, 0x14, 0x14, 0x14, 0x14}, {0, 0x41, 0x22, 0x14, 8}, {2, 1, 0x59, 9, 6}, {0x3E, 0x41, 0x5D, 0x59, 0x4E},
+    {0x7C, 0x12, 0x11, 0x12, 0x7C}, {0x7F, 0x49, 0x49, 0x49, 0x36}, {0x3E, 0x41, 0x41, 0x41, 0x22},
+    {0x7F, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 9, 9, 9, 1},
+    {0x3E, 0x41, 0x41, 0x51, 0x73}, {0x7F, 8, 8, 8, 0x7F}, {0, 0x41, 0x7F, 0x41, 0}, {0x20, 0x40, 0x41, 0x3F, 1},
+    {0x7F, 8, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40}, {0x7F, 2, 0x1C, 2, 0x7F},
+    {0x7F, 4, 8, 0x10, 0x7F}, {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 9, 9, 9, 6}, {0x3E, 0x41, 0x51, 0x21, 0x5E},
+    {0x7F, 9, 0x19, 0x29, 0x46}, {0x26, 0x49, 0x49, 0x49, 0x32}, {3, 1, 0x7F, 1, 3},
+    {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F}, {0x3F, 0x40, 0x38, 0x40, 0x3F},
+    {0x63, 0x14, 8, 0x14, 0x63}, {3, 4, 0x78, 4, 3}, {0x61, 0x59, 0x49, 0x4D, 0x43}};
+
+/// A vertex and fragment shader pair that can rebuild itself from disk.
+class Program {
+public:
+    Program(std::string dir, const std::string& vert, const std::string& frag)
+        : vert_(dir + "/" + vert), frag_(dir + "/" + frag) {
+        stamp_ = fileTime();
+        id_ = build();
+    }
+    ~Program() { glDeleteProgram(id_); }
+    Program(const Program&) = delete;
+    Program& operator=(const Program&) = delete;
+
+    void reloadIfChanged() {
+        auto now = fileTime();
+        if (now == stamp_) return;
+        stamp_ = now;
+        try {
+            GLuint fresh = build();
+            glDeleteProgram(id_);
+            id_ = fresh;
+            uniforms_.clear();
+            SDL_Log("reloaded %s", frag_.c_str());
+        } catch (const std::exception& e) {
+            SDL_Log("shader reload failed, keeping the old one: %s", e.what());
+        }
+    }
+
+    void use() const { glUseProgram(id_); }
+    GLint operator[](const char* name) {
+        auto [it, added] = uniforms_.try_emplace(name, -1);
+        if (added) it->second = glGetUniformLocation(id_, name);
+        return it->second;
+    }
+
+private:
+    using Time = std::filesystem::file_time_type;
+    std::pair<Time, Time> fileTime() const {
+        std::error_code ec;  // an editor may be replacing the file right now
+        return {std::filesystem::last_write_time(vert_, ec), std::filesystem::last_write_time(frag_, ec)};
+    }
+    static GLuint compile(GLenum type, const std::string& path) {
+        std::ifstream in(path);
+        if (!in) throw std::runtime_error("cannot open shader " + path);
+        std::stringstream text;
+        text << in.rdbuf();
+        std::string source = text.str();
+        const char* ptr = source.c_str();
+        GLuint id = glCreateShader(type);
+        glShaderSource(id, 1, &ptr, nullptr);
+        glCompileShader(id);
+        GLint ok = 0;
+        glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[2048] = "";
+            glGetShaderInfoLog(id, sizeof log, nullptr, log);
+            glDeleteShader(id);
+            throw std::runtime_error(path + ":\n" + log);
+        }
+        return id;
+    }
+    GLuint build() const {
+        GLuint vs = compile(GL_VERTEX_SHADER, vert_), fs = 0;
+        try {
+            fs = compile(GL_FRAGMENT_SHADER, frag_);
+        } catch (...) {
+            glDeleteShader(vs);
+            throw;
+        }
+        GLuint id = glCreateProgram();
+        glAttachShader(id, vs);
+        glAttachShader(id, fs);
+        glLinkProgram(id);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(id, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            char log[2048] = "";
+            glGetProgramInfoLog(id, sizeof log, nullptr, log);
+            glDeleteProgram(id);
+            throw std::runtime_error(frag_ + " (link):\n" + log);
+        }
+        return id;
+    }
+
+    std::string vert_, frag_;
+    std::pair<Time, Time> stamp_;
+    GLuint id_ = 0;
+    std::map<std::string, GLint> uniforms_;
+};
+
+struct Instance {
+    Mat4 model;
+    Vec3 color;
+    float emissive, roughness, grid;
+};
+struct UiVertex {
+    float x, y, r, g, b, a;
+};
+struct GpuMesh {
+    GLuint vao = 0, vertices = 0, instances = 0;
+    GLsizei count = 0;
+    std::vector<Instance> queue;  // filled by draw, emptied by endFrame
+};
+struct QueuedLight {
+    Vec3 position;
+    PointLight light;
+};
+
+void attribute(GLuint slot, int size, size_t stride, size_t offset, bool perInstance = false) {
+    glEnableVertexAttribArray(slot);
+    glVertexAttribPointer(slot, size, GL_FLOAT, GL_FALSE, GLsizei(stride), reinterpret_cast<void*>(offset));
+    if (perInstance) glVertexAttribDivisor(slot, 1);
+}
+
+}  // namespace
+
+struct Renderer::Impl {
+    Program scene, shadow, sky, ui;
+    std::vector<GpuMesh> meshes;
+    std::vector<QueuedLight> lights;
+    std::vector<UiVertex> uiVertices;
+    GLuint shadowMap = 0, shadowFbo = 0, emptyVao = 0, uiVao = 0, uiBuffer = 0;
+    int width = 0, height = 0;
+    Camera camera;
+    FrameStats stats;
+
+    explicit Impl(const std::string& dir)
+        : scene(dir, "scene.vert", "scene.frag"), shadow(dir, "shadow.vert", "shadow.frag"),
+          sky(dir, "sky.vert", "sky.frag"), ui(dir, "ui.vert", "ui.frag") {
+        glGenVertexArrays(1, &emptyVao);
+
+        glGenVertexArrays(1, &uiVao);
+        glGenBuffers(1, &uiBuffer);
+        glBindVertexArray(uiVao);
+        glBindBuffer(GL_ARRAY_BUFFER, uiBuffer);
+        attribute(0, 2, sizeof(UiVertex), 0);
+        attribute(1, 4, sizeof(UiVertex), offsetof(UiVertex, r));
+
+        glGenTextures(1, &shadowMap);
+        glBindTexture(GL_TEXTURE_2D, shadowMap);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT,
+                     GL_FLOAT, nullptr);
+        // Linear plus compare mode makes the gpu blend four shadow tests per sample.
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+        const float lit[] = {1, 1, 1, 1};
+        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, lit);
+        glGenFramebuffers(1, &shadowFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowMap, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("shadow framebuffer is incomplete");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    ~Impl() {
+        for (GpuMesh& m : meshes) {
+            glDeleteBuffers(1, &m.vertices);
+            glDeleteBuffers(1, &m.instances);
+            glDeleteVertexArrays(1, &m.vao);
+        }
+        glDeleteBuffers(1, &uiBuffer);
+        glDeleteVertexArrays(1, &uiVao);
+        glDeleteVertexArrays(1, &emptyVao);
+        glDeleteFramebuffers(1, &shadowFbo);
+        glDeleteTextures(1, &shadowMap);
+    }
+
+    void drawMeshes() {
+        for (GpuMesh& m : meshes) {
+            if (m.queue.empty()) continue;
+            glBindVertexArray(m.vao);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, m.count, GLsizei(m.queue.size()));
+            ++stats.drawCalls;
+        }
+    }
+};
+
+Renderer::Renderer(std::string shaderDir) {
+    loadGl();
+    impl_ = std::make_unique<Impl>(shaderDir);
+}
+Renderer::~Renderer() = default;
+
+MeshHandle Renderer::createMesh(const MeshData& data) {
+    GpuMesh m;
+    m.count = GLsizei(data.vertices.size());
+    glGenVertexArrays(1, &m.vao);
+    glBindVertexArray(m.vao);
+    glGenBuffers(1, &m.vertices);
+    glBindBuffer(GL_ARRAY_BUFFER, m.vertices);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(data.vertices.size() * sizeof(Vertex)), data.vertices.data(),
+                 GL_STATIC_DRAW);
+    attribute(0, 3, sizeof(Vertex), 0);
+    attribute(1, 3, sizeof(Vertex), offsetof(Vertex, normal));
+    glGenBuffers(1, &m.instances);
+    glBindBuffer(GL_ARRAY_BUFFER, m.instances);
+    for (GLuint i = 0; i < 4; ++i) attribute(2 + i, 4, sizeof(Instance), i * 16, true);  // the matrix
+    attribute(6, 4, sizeof(Instance), offsetof(Instance, color), true);
+    attribute(7, 2, sizeof(Instance), offsetof(Instance, roughness), true);
+    impl_->meshes.push_back(std::move(m));
+    return MeshHandle(impl_->meshes.size() - 1);
+}
+
+void Renderer::reloadChangedShaders() {
+    for (Program* p : {&impl_->scene, &impl_->shadow, &impl_->sky, &impl_->ui}) p->reloadIfChanged();
+}
+
+void Renderer::beginFrame(int width, int height, const Camera& camera) {
+    impl_->width = width;
+    impl_->height = height;
+    impl_->camera = camera;
+    impl_->lights.clear();
+    impl_->uiVertices.clear();
+    impl_->stats = {};
+}
+
+void Renderer::draw(MeshHandle mesh, const Mat4& model, const Material& m) {
+    impl_->meshes.at(mesh).queue.push_back({model, m.color, m.emissive, m.roughness, m.grid});
+    ++impl_->stats.instances;
+}
+
+void Renderer::light(Vec3 position, const PointLight& light) { impl_->lights.push_back({position, light}); }
+
+void Renderer::rect(float x, float y, float w, float h, Vec3 c, float alpha) {
+    UiVertex a{x, y, c.x, c.y, c.z, alpha}, b = a, d = a, e = a;
+    b.x += w;
+    d.x += w, d.y += h;
+    e.y += h;
+    for (const UiVertex& v : {a, b, d, a, d, e}) impl_->uiVertices.push_back(v);
+}
+
+void Renderer::text(float x, float y, float pixel, const std::string& s, Vec3 color) {
+    for (char raw : s) {
+        int c = std::toupper(static_cast<unsigned char>(raw));
+        if (c < 32 || c > 90) c = '?';
+        for (int col = 0; col < 5; ++col)
+            for (int row = 0; row < 8; ++row)
+                if (kFont[c - 32][col] >> row & 1) rect(x + col * pixel, y + row * pixel, pixel, pixel, color);
+        x += 6 * pixel;
+    }
+}
+
+void Renderer::endFrame() {
+    Impl& r = *impl_;
+    const Camera& cam = r.camera;
+    float aspect = float(r.width) / float(std::max(r.height, 1));
+    Mat4 viewProj = perspective(cam.fovY, aspect, 0.1f, 300.0f) * lookAt(cam.position, cam.target, {0, 1, 0});
+
+    for (GpuMesh& m : r.meshes) {
+        if (m.queue.empty()) continue;
+        glBindBuffer(GL_ARRAY_BUFFER, m.instances);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.queue.size() * sizeof(Instance)), m.queue.data(), GL_STREAM_DRAW);
+    }
+
+    // The shadow box follows the camera target in whole texels, or edges shimmer.
+    Mat4 toLight = lookAt({}, -kSun, {0, 1, 0});
+    Vec3 centre = transformPoint(toLight, cam.target);
+    float texel = 2 * kShadowRange / kShadowSize;
+    Mat4 snap;
+    snap.m[12] = -std::floor(centre.x / texel) * texel;
+    snap.m[13] = -std::floor(centre.y / texel) * texel;
+    snap.m[14] = -centre.z;
+    Mat4 lightViewProj = orthographic(kShadowRange, kShadowRange, -60, 60) * snap * toLight;
+
+    // 1: depth from the sun
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glBindFramebuffer(GL_FRAMEBUFFER, r.shadowFbo);
+    glViewport(0, 0, kShadowSize, kShadowSize);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    r.shadow.use();
+    glUniformMatrix4fv(r.shadow["uLightViewProj"], 1, GL_FALSE, lightViewProj.m);
+    r.drawMeshes();
+
+    // 2: the lit scene
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, r.width, r.height);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    Program& s = r.scene;
+    s.use();
+    glUniformMatrix4fv(s["uViewProj"], 1, GL_FALSE, viewProj.m);
+    glUniformMatrix4fv(s["uLightViewProj"], 1, GL_FALSE, lightViewProj.m);
+    glUniform3f(s["uCamera"], cam.position.x, cam.position.y, cam.position.z);
+    glUniform3f(s["uSun"], kSun.x, kSun.y, kSun.z);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, r.shadowMap);
+    glUniform1i(s["uShadowMap"], 0);
+    // Only a few lights fit, so the ones nearest to the target win.
+    std::sort(r.lights.begin(), r.lights.end(), [&](const QueuedLight& a, const QueuedLight& b) {
+        return length(a.position - cam.target) < length(b.position - cam.target);
+    });
+    int lightCount = std::min(int(r.lights.size()), kMaxLights);
+    float positions[kMaxLights * 4] = {}, colors[kMaxLights * 3] = {};
+    for (int i = 0; i < lightCount; ++i) {
+        const QueuedLight& l = r.lights[size_t(i)];
+        for (int k = 0; k < 3; ++k) {
+            positions[i * 4 + k] = l.position[k];
+            colors[i * 3 + k] = l.light.color[k];
+        }
+        positions[i * 4 + 3] = l.light.radius;
+    }
+    glUniform1i(s["uLightCount"], lightCount);
+    glUniform4fv(s["uLightPos"], kMaxLights, positions);
+    glUniform3fv(s["uLightColor"], kMaxLights, colors);
+    r.drawMeshes();
+
+    // 3: sky, only where nothing was drawn
+    Vec3 forward = normalize(cam.target - cam.position), right = normalize(cross(forward, {0, 1, 0}));
+    Vec3 up = cross(right, forward);
+    float tanY = std::tan(cam.fovY * 0.5f);
+    right *= tanY * aspect;
+    up *= tanY;
+    r.sky.use();
+    glUniform3f(r.sky["uForward"], forward.x, forward.y, forward.z);
+    glUniform3f(r.sky["uRight"], right.x, right.y, right.z);
+    glUniform3f(r.sky["uUp"], up.x, up.y, up.z);
+    glUniform3f(r.sky["uSun"], kSun.x, kSun.y, kSun.z);
+    glDepthMask(GL_FALSE);
+    glBindVertexArray(r.emptyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDepthMask(GL_TRUE);
+    ++r.stats.drawCalls;
+
+    // 4: hud
+    if (!r.uiVertices.empty()) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        r.ui.use();
+        glUniform2f(r.ui["uScreen"], float(r.width), float(r.height));
+        glBindVertexArray(r.uiVao);
+        glBindBuffer(GL_ARRAY_BUFFER, r.uiBuffer);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(r.uiVertices.size() * sizeof(UiVertex)), r.uiVertices.data(),
+                     GL_STREAM_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, GLsizei(r.uiVertices.size()));
+        glDisable(GL_BLEND);
+        ++r.stats.drawCalls;
+    }
+    for (GpuMesh& m : r.meshes) m.queue.clear();
+}
+
+FrameStats Renderer::stats() const { return impl_->stats; }
+
+std::vector<unsigned char> Renderer::readPixels(int width, int height) {
+    std::vector<unsigned char> pixels(size_t(width) * size_t(height) * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    return pixels;
+}
+
+}  // namespace kiln

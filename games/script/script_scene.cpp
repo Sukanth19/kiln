@@ -14,8 +14,8 @@ void ScriptScene::enter(Stage& stage) {
     before_ = now_;
 
     ScriptServices s;
-    s.mesh = [&stage](const std::string& name) { return stage.assets.mesh(name); };
-    level_.populate(scene, s.mesh);
+    s.assets = &stage.assets;
+    level_.populate(scene, stage.assets);
     s.load = stage.loadScript;
     s.log = [](const std::string& text, bool error) {
         if (error) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", text.c_str());

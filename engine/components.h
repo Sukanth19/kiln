@@ -5,6 +5,7 @@
 namespace kiln {
 
 using MeshHandle = uint32_t;
+using TextureHandle = uint32_t;  // 0 is plain white
 
 struct Transform {
     Vec3 position;
@@ -24,6 +25,8 @@ struct Material {
     float roughness = 0.7f;
     float emissive = 0.0f;
     float grid = 0.0f;  // strength of the world space grid lines
+    float tile = 0.0f;  // units per repeat on every side of a box, 0: use the mesh's own uvs
+    TextureHandle texture = 0;
 };
 
 struct MeshRenderer {

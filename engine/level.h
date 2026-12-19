@@ -3,7 +3,6 @@
 #include "ecs.h"
 #include "physics.h"
 #include "scene_file.h"
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -12,7 +11,7 @@ namespace kiln {
 /// Describes one key of an entity kind. The inspector is built from these, so
 /// a game gets editor support by listing what its entities understand.
 struct Field {
-    enum class Type { Number, Vec3, Color, Flag, Text, Mesh, Script };
+    enum class Type { Number, Vec3, Color, Flag, Text, Mesh, Texture, Script };
     std::string key;
     Type type;
     std::string fallback;  // shown while the key is not set; empty: optional
@@ -35,7 +34,13 @@ struct Tag {
     std::string kind, name, script;
 };
 
-using MeshLookup = std::function<MeshHandle(const std::string&)>;
+/// Turns file names into handles. Throws std::runtime_error for missing files.
+class AssetSource {
+public:
+    virtual ~AssetSource() = default;
+    virtual MeshHandle mesh(const std::string& name) = 0;
+    virtual TextureHandle texture(const std::string& name) = 0;
+};
 
 /// The entities of one scene plus their physics. Knows nothing about windows.
 /// Games derive from it to add their own kinds and rules.
@@ -49,23 +54,24 @@ public:
     std::vector<Entity> entities;
 
     /// Throws std::runtime_error for kinds and values that make no sense.
-    void populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh);
+    void populate(const std::vector<EntityDesc>& scene, AssetSource& assets);
 
     /// Adds one more entity while running.
-    Entity add(const EntityDesc& d, const MeshLookup& mesh);
+    Entity add(const EntityDesc& d, AssetSource& assets);
 
     /// The steps that every simulation needs, in the order to call them.
     void rememberTransforms();  // what rendering blends from
     void moveMovers(float dt);
 
     static const std::vector<Kind>& basicKinds();
+    static bool takesTexture(const std::string& kind);
     static const std::vector<Field>& moverFields();
     /// `name` and `script`, for entities of a game that runs scripts.
     static const std::vector<Field>& scriptFields();
 
 protected:
     /// Adds the components for a kind. Returns false if it is unknown.
-    virtual bool spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh);
+    virtual bool spawn(Entity e, const EntityDesc& d, AssetSource& assets);
     /// Makes it a moving platform if it has a `to` key. True if it did.
     bool addMover(Entity e, const EntityDesc& d);
 };

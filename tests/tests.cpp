@@ -202,7 +202,32 @@ static void testInput() {
     CHECK(!input.held("left"));
 }
 
-static MeshHandle noMesh(const std::string&) { return 0; }
+/// Every file exists, except the one called missing.
+static struct : AssetSource {
+    MeshHandle mesh(const std::string&) override { return 0; }
+    TextureHandle texture(const std::string& name) override {
+        if (name == "missing") throw std::runtime_error("no texture " + name);
+        return 7;
+    }
+} noFiles;
+
+static void testTextures() {
+    Level level;
+    EntityDesc box;
+    box.kind = "box";
+    box.set("texture", "bricks");
+    Material m = level.registry.get<MeshRenderer>(level.add(box, noFiles)).material;
+    CHECK(m.texture == 7 && m.tile == 2 && m.color == (Vec3{1, 1, 1}) && m.grid == 0);
+    box.set("texture", "missing");
+    size_t before = level.registry.count();
+    CHECK(!errorOf([&] { level.add(box, noFiles); }).empty() && level.registry.count() == before);
+
+    std::istringstream obj("v 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 0.75\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\nf 1/1 2/2 3/3\nf 1//1 2//1 3//1\n");
+    MeshData mesh = parseObj(obj);
+    CHECK(mesh.vertices.size() == 9 && near(mesh.vertices[2].u, 1) && near(mesh.vertices[2].v, 0.25f));
+    CHECK(near(mesh.vertices[5].v, 0.25f) && near(mesh.vertices[5].normal, {0, 0, 1}) && near(mesh.vertices[8].v, 0));
+    for (const Vertex& v : makeCube().vertices) CHECK((v.u == 0 || v.u == 1) && (v.v == 0 || v.v == 1));
+}
 
 static void testRoundTrip() {
     const std::string text = "# top\n\nbox 1 -0.5 2.25 size=4,5,6 color=1,0,0  # note\n\n# two\ngem 0 0 0\n";
@@ -252,7 +277,7 @@ static void testProjects(const std::string& folder) {
         Project made = Project::create(folder, "my-" + type->id(), type->id(), type->starterScene());
         Project p = Project::load(made.folder);
         CHECK(p.name == made.name && p.game == type->id() && p.scenes() == std::vector<std::string>{"main"});
-        auto level = type->load(loadScene(p.scenePath("main")), noMesh);
+        auto level = type->load(loadScene(p.scenePath("main")), noFiles);
         CHECK(level->registry.count() > 0 && level->entities.size() == level->registry.count());
         CHECK(!errorOf([&] { Project::create(folder, p.name, type->id(), ""); }).empty());  // taken
         // Every key that the inspector offers has to load with its default.
@@ -264,11 +289,11 @@ static void testProjects(const std::string& folder) {
             d.kind = k.name;
             for (const Field& f : k.fields)
                 d.set(f.key, !f.fallback.empty() ? f.fallback : f.type == Field::Type::Vec3 ? "1,2,3" : "1");
-            CHECK(errorOf([&] { type->load({d}, noMesh); }) == "");
+            CHECK(errorOf([&] { type->load({d}, noFiles); }) == "");
         }
         EntityDesc unknown;
         unknown.kind = "nonsense";
-        CHECK(!errorOf([&] { type->load({unknown}, noMesh); }).empty());
+        CHECK(!errorOf([&] { type->load({unknown}, noFiles); }).empty());
     }
     CHECK(!errorOf([&] { Project::create(folder, "../escape", "sandbox", ""); }).empty());
     std::filesystem::create_directories(folder + "/broken");
@@ -278,7 +303,7 @@ static void testProjects(const std::string& folder) {
     problems.clear();
     for (const Project& p : Project::list(KILN_PROJECTS_DIR, problems))
         for (const std::string& scene : p.scenes())
-            CHECK(errorOf([&] { findGameType(p.game)->load(loadScene(p.scenePath(scene)), noMesh); }) == "");
+            CHECK(errorOf([&] { findGameType(p.game)->load(loadScene(p.scenePath(scene)), noFiles); }) == "");
     CHECK(problems.empty());
 }
 
@@ -292,9 +317,9 @@ struct ScriptRun {
 
     ScriptRun(const std::string& scene, std::map<std::string, std::string> sources) {
         std::istringstream in(scene);
-        level.populate(parseScene(in), noMesh);
+        level.populate(parseScene(in), noFiles);
         ScriptServices s;
-        s.mesh = noMesh;
+        s.assets = &noFiles;
         s.load = [sources](const std::string& name) {
             if (!sources.contains(name)) throw std::runtime_error("no script " + name);
             return sources.at(name);
@@ -402,7 +427,7 @@ static void testScripts() {
 static void testLevels() {
     for (int level = 1; level <= 3; ++level) {
         auto scene = loadScene(KILN_PROJECTS_DIR "/marble/scenes/level" + std::to_string(level) + ".scene");
-        World world(scene, [](const std::string&) { return MeshHandle{0}; });
+        World world(scene, noFiles);
         Bot bot;
         while (!world.won && world.time < 120) world.step(bot.think(world), 1.0f / 120);
         Vec3 p = world.registry.get<Transform>(world.player).position;
@@ -420,6 +445,7 @@ int main() {
     testFiles();
     testInput();
     testRoundTrip();
+    testTextures();
     testScripts();
     const auto folder = std::filesystem::temp_directory_path() / ("kiln-tests-" + std::to_string(SDL_GetTicksNS()) +
                                                                   "-" + std::to_string(SDL_GetCurrentThreadID()));

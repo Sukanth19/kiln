@@ -28,6 +28,9 @@ public:
 
     MeshHandle createMesh(const MeshData& data);
     void destroyMesh(MeshHandle mesh);
+    /// Rgba bytes, top row first. Repeats and has mipmaps.
+    TextureHandle createTexture(int width, int height, const unsigned char* pixels);
+    void destroyTexture(TextureHandle texture);
     /// Recompiles shaders whose files changed. Keeps the old ones on errors.
     void reloadChangedShaders();
 

@@ -23,7 +23,7 @@
     X(Disable, DISABLE) X(DrawArrays, DRAWARRAYS) X(DrawArraysInstanced, DRAWARRAYSINSTANCED) \
     X(DrawBuffer, DRAWBUFFER) X(Enable, ENABLE) X(EnableVertexAttribArray, ENABLEVERTEXATTRIBARRAY) \
     X(FramebufferTexture2D, FRAMEBUFFERTEXTURE2D) X(GenBuffers, GENBUFFERS) \
-    X(GenFramebuffers, GENFRAMEBUFFERS) X(GenTextures, GENTEXTURES) X(GenVertexArrays, GENVERTEXARRAYS) \
+    X(GenFramebuffers, GENFRAMEBUFFERS) X(GenTextures, GENTEXTURES) X(GenVertexArrays, GENVERTEXARRAYS) X(GenerateMipmap, GENERATEMIPMAP) \
     X(GetProgramInfoLog, GETPROGRAMINFOLOG) X(GetProgramiv, GETPROGRAMIV) X(GetShaderInfoLog, GETSHADERINFOLOG) \
     X(GetShaderiv, GETSHADERIV) X(GetUniformLocation, GETUNIFORMLOCATION) X(LinkProgram, LINKPROGRAM) \
     X(PixelStorei, PIXELSTOREI) X(ReadBuffer, READBUFFER) X(ReadPixels, READPIXELS) \
@@ -167,7 +167,8 @@ private:
 struct Instance {
     Mat4 model;
     Vec3 color;
-    float emissive, roughness, grid;
+    float emissive, roughness, grid, tile;
+    TextureHandle texture;  // only for sorting, not read by the shader
 };
 struct UiVertex {
     float x, y, r, g, b, a;
@@ -199,6 +200,8 @@ struct Renderer::Impl {
     std::vector<GpuMesh> meshes;
     std::vector<QueuedLight> lights;
     std::vector<MeshHandle> freeMeshes;
+    std::vector<GLuint> textures;  // the first one is white
+    std::vector<TextureHandle> freeTextures;
     std::vector<UiVertex> uiVertices;
     std::vector<LineVertex> lineVertices;
     GLuint shadowMap = 0, shadowFbo = 0, emptyVao = 0, uiVao = 0, uiBuffer = 0, lineVao = 0, lineBuffer = 0;
@@ -214,6 +217,8 @@ struct Renderer::Impl {
         : scene(dir, "scene.vert", "scene.frag"), shadow(dir, "shadow.vert", "shadow.frag"),
           sky(dir, "sky.vert", "sky.frag"), ui(dir, "ui.vert", "ui.frag"),
           lines(dir, "line.vert", "ui.frag") {
+        const unsigned char white[] = {255, 255, 255, 255};
+        textures.push_back(upload(1, 1, white));
         glGenVertexArrays(1, &emptyVao);
 
         glGenVertexArrays(1, &uiVao);
@@ -255,6 +260,7 @@ struct Renderer::Impl {
 
     ~Impl() {
         for (GpuMesh& m : meshes) free(m);
+        for (GLuint t : textures) glDeleteTextures(1, &t);
         freeViewport();
         glDeleteBuffers(1, &lineBuffer);
         glDeleteVertexArrays(1, &lineVao);
@@ -263,6 +269,18 @@ struct Renderer::Impl {
         glDeleteVertexArrays(1, &emptyVao);
         glDeleteFramebuffers(1, &shadowFbo);
         glDeleteTextures(1, &shadowMap);
+    }
+
+    static GLuint upload(int w, int h, const unsigned char* pixels) {
+        GLuint id = 0;
+        glGenTextures(1, &id);
+        glBindTexture(GL_TEXTURE_2D, id);
+        // The gpu turns srgb into linear colours when it reads this format.
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        return id;
     }
 
     static void free(GpuMesh& m) {
@@ -316,6 +334,31 @@ struct Renderer::Impl {
             ++stats.drawCalls;
         }
     }
+
+    /// One call for each run of the same texture. Queues are sorted by it.
+    void drawTextured() {
+        for (GpuMesh& m : meshes) {
+            glBindVertexArray(m.vao);
+            glBindBuffer(GL_ARRAY_BUFFER, m.instances);
+            for (size_t first = 0, last; first < m.queue.size(); first = last) {
+                const TextureHandle texture = m.queue[first].texture;
+                for (last = first; last < m.queue.size() && m.queue[last].texture == texture;) ++last;
+                glBindTexture(GL_TEXTURE_2D, textures[texture]);
+                instanceAttributes(first);
+                glDrawArraysInstanced(GL_TRIANGLES, 0, m.count, GLsizei(last - first));
+                ++stats.drawCalls;
+            }
+            instanceAttributes(0);
+        }
+    }
+
+    /// Points the bound vertex array at the instances from `first` on.
+    static void instanceAttributes(size_t first) {
+        const size_t start = first * sizeof(Instance);
+        for (GLuint i = 0; i < 4; ++i) attribute(2 + i, 4, sizeof(Instance), start + i * 16, true);  // the matrix
+        attribute(6, 4, sizeof(Instance), start + offsetof(Instance, color), true);
+        attribute(7, 3, sizeof(Instance), start + offsetof(Instance, roughness), true);
+    }
 };
 
 Renderer::Renderer(std::string shaderDir) {
@@ -335,11 +378,10 @@ MeshHandle Renderer::createMesh(const MeshData& data) {
                  GL_STATIC_DRAW);
     attribute(0, 3, sizeof(Vertex), 0);
     attribute(1, 3, sizeof(Vertex), offsetof(Vertex, normal));
+    attribute(8, 2, sizeof(Vertex), offsetof(Vertex, u));
     glGenBuffers(1, &m.instances);
     glBindBuffer(GL_ARRAY_BUFFER, m.instances);
-    for (GLuint i = 0; i < 4; ++i) attribute(2 + i, 4, sizeof(Instance), i * 16, true);  // the matrix
-    attribute(6, 4, sizeof(Instance), offsetof(Instance, color), true);
-    attribute(7, 2, sizeof(Instance), offsetof(Instance, roughness), true);
+    Impl::instanceAttributes(0);
     if (!impl_->freeMeshes.empty()) {
         MeshHandle slot = impl_->freeMeshes.back();
         impl_->freeMeshes.pop_back();
@@ -353,6 +395,24 @@ MeshHandle Renderer::createMesh(const MeshData& data) {
 void Renderer::destroyMesh(MeshHandle mesh) {
     Impl::free(impl_->meshes.at(mesh));
     impl_->freeMeshes.push_back(mesh);
+}
+
+TextureHandle Renderer::createTexture(int width, int height, const unsigned char* pixels) {
+    GLuint id = Impl::upload(width, height, pixels);
+    if (!impl_->freeTextures.empty()) {
+        TextureHandle slot = impl_->freeTextures.back();
+        impl_->freeTextures.pop_back();
+        impl_->textures[slot] = id;
+        return slot;
+    }
+    impl_->textures.push_back(id);
+    return TextureHandle(impl_->textures.size() - 1);
+}
+
+void Renderer::destroyTexture(TextureHandle texture) {
+    glDeleteTextures(1, &impl_->textures.at(texture));
+    impl_->textures[texture] = 0;
+    impl_->freeTextures.push_back(texture);
 }
 
 void Renderer::reloadChangedShaders() {
@@ -371,7 +431,7 @@ void Renderer::beginFrame(int width, int height, const Camera& camera, bool toVi
 }
 
 void Renderer::draw(MeshHandle mesh, const Mat4& model, const Material& m) {
-    impl_->meshes.at(mesh).queue.push_back({model, m.color, m.emissive, m.roughness, m.grid});
+    impl_->meshes.at(mesh).queue.push_back({model, m.color, m.emissive, m.roughness, m.grid, m.tile, m.texture});
     ++impl_->stats.instances;
 }
 
@@ -427,6 +487,8 @@ void Renderer::endFrame() {
 
     for (GpuMesh& m : r.meshes) {
         if (m.queue.empty()) continue;
+        std::stable_sort(m.queue.begin(), m.queue.end(),
+                         [](const Instance& a, const Instance& b) { return a.texture < b.texture; });
         glBindBuffer(GL_ARRAY_BUFFER, m.instances);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(m.queue.size() * sizeof(Instance)), m.queue.data(), GL_STREAM_DRAW);
     }
@@ -465,6 +527,8 @@ void Renderer::endFrame() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, r.shadowMap);
     glUniform1i(s["uShadowMap"], 0);
+    glActiveTexture(GL_TEXTURE1);
+    glUniform1i(s["uTexture"], 1);
     // Only a few lights fit, so the ones nearest to the target win.
     std::sort(r.lights.begin(), r.lights.end(), [&](const QueuedLight& a, const QueuedLight& b) {
         return length(a.position - cam.target) < length(b.position - cam.target);
@@ -482,7 +546,8 @@ void Renderer::endFrame() {
     glUniform1i(s["uLightCount"], lightCount);
     glUniform4fv(s["uLightPos"], kMaxLights, positions);
     glUniform3fv(s["uLightColor"], kMaxLights, colors);
-    r.drawMeshes();
+    r.drawTextured();
+    glActiveTexture(GL_TEXTURE0);
 
     // 3: sky, only where nothing was drawn
     Vec3 forward = normalize(cam.target - cam.position), right = normalize(cross(forward, {0, 1, 0}));

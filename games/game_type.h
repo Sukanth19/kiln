@@ -17,7 +17,7 @@ public:
     virtual bool runsScripts() const { return false; }
     /// A level to look at, not running.
     virtual std::unique_ptr<kiln::Level> load(const std::vector<kiln::EntityDesc>& scene,
-                                              const kiln::MeshLookup& mesh) const = 0;
+                                              kiln::AssetSource& assets) const = 0;
     /// Puts the first scene on the stage and binds the controls.
     virtual void start(kiln::Stage& stage, const std::string& scene, bool bot) const = 0;
     /// The way in when the game runs on its own.

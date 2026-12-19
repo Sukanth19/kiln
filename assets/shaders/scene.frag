@@ -7,10 +7,12 @@ in vec3 vLocal;
 in vec4 vShadow;
 flat in vec4 vColorEmissive;
 flat in vec2 vRoughnessGrid;
+in vec2 vUv;
 
 uniform vec3 uCamera;
 uniform vec3 uSun;
 uniform sampler2DShadow uShadowMap;
+uniform sampler2D uTexture;
 uniform int uLightCount;
 uniform vec4 uLightPos[MAX_LIGHTS];  // xyz, radius
 uniform vec3 uLightColor[MAX_LIGHTS];
@@ -48,7 +50,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 v, vec3 l, vec3 light) {
 void main() {
     vec3 n = normalize(vNormal);
     vec3 v = normalize(uCamera - vWorld);
-    vec3 albedo = vColorEmissive.rgb;
+    vec3 albedo = vColorEmissive.rgb * texture(uTexture, vUv).rgb;
     if (vRoughnessGrid.y > 0.0) albedo *= 1.0 - gridLine(n) * vRoughnessGrid.y;
     else if (vRoughnessGrid.y < 0.0 && abs(vLocal.y) < 0.09) albedo = vec3(0.95);  // stripe, shows rolling
 
@@ -60,7 +62,7 @@ void main() {
         float fade = max(1.0 - dist / uLightPos[i].w, 0.0);
         color += shade(albedo, n, v, d / max(dist, 0.001), uLightColor[i] * fade * fade);
     }
-    color += vColorEmissive.rgb * vColorEmissive.a;
+    color += albedo * vColorEmissive.a;
 
     float fog = 1.0 - exp(-pow(distance(uCamera, vWorld) * 0.012, 2.0));
     color = mix(color, vec3(0.40, 0.52, 0.70), fog);

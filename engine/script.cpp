@@ -233,7 +233,7 @@ struct ScriptHost::Impl {
         std::string problem;
         Entity e;
         try {
-            e = host.level.add(d, host.services.mesh);
+            e = host.level.add(d, *host.services.assets);
             if (!host.attach(e)) problem = "its script failed";
         } catch (const std::runtime_error& error) {
             problem = error.what();

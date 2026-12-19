@@ -4,7 +4,7 @@
 
 namespace kiln {
 
-/// A folder with a project.kiln file, scenes/, meshes/ and scripts/.
+/// A folder with a project.kiln file, scenes/, meshes/, textures/ and scripts/.
 struct Project {
     std::string folder;
     std::string name;
@@ -17,6 +17,7 @@ struct Project {
     std::vector<std::string> meshes() const;
     std::string scriptPath(const std::string& script) const { return folder + "/scripts/" + script + ".lua"; }
     std::vector<std::string> scripts() const;
+    std::vector<std::string> textures() const;
     void save() const;
 
     /// These throw std::runtime_error.

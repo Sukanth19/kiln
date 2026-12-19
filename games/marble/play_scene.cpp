@@ -14,8 +14,7 @@ void leave(Stage& stage) {
 }  // namespace
 
 void PlayScene::enter(Stage& stage) {
-    world_ = std::make_unique<World>(stage.loadScene(level_),
-                                     [&](const std::string& name) { return stage.assets.mesh(name); });
+    world_ = std::make_unique<World>(stage.loadScene(level_), stage.assets);
     world_->requirePlayable();
     auto here = std::find(stage.scenes.begin(), stage.scenes.end(), level_);
     if (here != stage.scenes.end() && here + 1 != stage.scenes.end()) nextLevel_ = here[1];

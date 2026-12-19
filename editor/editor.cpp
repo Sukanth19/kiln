@@ -149,7 +149,7 @@ void Editor::openScene(const std::string& name) {
         Session& s = *session_;
         Document fresh;
         fresh.open(s.project.scenePath(name));
-        auto level = s.type->load(fresh.entities(), [&](const std::string& m) { return s.assets.mesh(m); });
+        auto level = s.type->load(fresh.entities(), s.assets);
         s.document = std::move(fresh);
         s.level = std::move(level);
         s.levelSource = s.document.entities();
@@ -165,7 +165,7 @@ void Editor::rebuildLevel() {
     Session& s = *session_;
     if (s.scene.empty() || s.levelRevision == s.document.revision()) return;
     try {
-        s.level = s.type->load(s.document.entities(), [&](const std::string& m) { return s.assets.mesh(m); });
+        s.level = s.type->load(s.document.entities(), s.assets);
         s.levelSource = s.document.entities();
     } catch (const std::exception& e) {
         // Not possible in this game, for example a second player.

@@ -294,12 +294,13 @@ void Editor::fieldEditor(const Field& field) {
         bool on = text != nullptr;
         if (ImGui::Checkbox("##v", &on)) once([&](EntityDesc& d) { on ? d.set(field.key, "1") : d.erase(field.key); });
     } else if (optional && !text) {
-        if (field.type == Field::Type::Script) {
+        if (field.type == Field::Type::Script || field.type == Field::Type::Texture) {
+            const bool script = field.type == Field::Type::Script;
             ImGui::SetNextItemWidth(-0.001f);
             if (ImGui::BeginCombo("##v", "none")) {
-                for (const std::string& n : session_->project.scripts())
+                for (const std::string& n : script ? session_->project.scripts() : session_->project.textures())
                     if (ImGui::Selectable(n.c_str())) once([&](EntityDesc& d) { d.set(field.key, n); });
-                if (ImGui::Selectable("+ new script")) askScript_ = true;
+                if (script && ImGui::Selectable("+ new script")) askScript_ = true;
                 ImGui::EndCombo();
             }
         } else if (field.type == Field::Type::Text) {
@@ -336,8 +337,13 @@ void Editor::fieldEditor(const Field& field) {
         } else {
             const std::string current = *shown.find(field.key);
             if (ImGui::BeginCombo("##v", current.c_str())) {
-                std::vector<std::string> names{"cube", "sphere"};
-                for (std::string& m : session_->project.meshes()) names.push_back(std::move(m));
+                std::vector<std::string> names;
+                if (field.type == Field::Type::Texture) {
+                    names = session_->project.textures();
+                } else {
+                    names = {"cube", "sphere"};
+                    for (std::string& m : session_->project.meshes()) names.push_back(std::move(m));
+                }
                 for (const std::string& n : names)
                     if (ImGui::Selectable(n.c_str(), n == current)) once([&](EntityDesc& d) { d.set(field.key, n); });
                 ImGui::EndCombo();
@@ -404,7 +410,7 @@ void Editor::files() {
     std::string open;
     if (ImGui::Begin("Files")) {
         const bool scripts = session_->type->runsScripts();
-        const float column = ImGui::GetContentRegionAvail().x / (scripts ? 3 : 2) - ImGui::GetStyle().ItemSpacing.x;
+        const float column = ImGui::GetContentRegionAvail().x / (scripts ? 4 : 3) - ImGui::GetStyle().ItemSpacing.x;
         ImGui::BeginChild("scenes", {column, 0});
         ImGui::TextDisabled("scenes");
         ImGui::SameLine();
@@ -437,7 +443,7 @@ void Editor::files() {
             ImGui::EndChild();
             ImGui::SameLine();
         }
-        ImGui::BeginChild("meshes");
+        ImGui::BeginChild("meshes", {column, 0});
         ImGui::TextDisabled("meshes, click to add");
         ImGui::BeginDisabled(session_->stage != nullptr || session_->scene.empty());
         for (const std::string& name : session_->project.meshes())
@@ -449,6 +455,19 @@ void Editor::files() {
                 for (int i = 0; i < 3; ++i) d.position[i] = std::round(p[i] * 2) / 2;
                 session_->document.add(std::move(d));
                 scrollTree_ = true;
+            }
+        ImGui::EndDisabled();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("textures");
+        ImGui::TextDisabled("textures, click to use");
+        const bool takes = !session_->stage && session_->document.selection() &&
+                           Level::takesTexture(session_->document.selection()->kind);
+        ImGui::BeginDisabled(!takes);
+        for (const std::string& name : session_->project.textures())
+            if (ImGui::Selectable((name + ".png").c_str())) {
+                session_->document.edit()->set("texture", name);
+                session_->document.endEdit();
             }
         ImGui::EndDisabled();
         ImGui::EndChild();

@@ -37,9 +37,9 @@ const std::vector<Kind>& World::kinds() {
     return kinds;
 }
 
-World::World(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) {
+World::World(const std::vector<EntityDesc>& scene, AssetSource& assets) {
     for (const EntityDesc& d : scene) lowest_ = std::min(lowest_, d.position.y);
-    populate(scene, mesh);
+    populate(scene, assets);
 }
 
 void World::requirePlayable() {
@@ -47,7 +47,7 @@ void World::requirePlayable() {
     if (!registry.alive(goal)) throw std::runtime_error("this level has no goal, add one to play it");
 }
 
-bool World::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
+bool World::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
     if (d.kind == "waypoint") {
         waypoints.push_back({d.position, d.has("jump")    ? Waypoint::Kind::Jump
                                          : d.has("board") ? Waypoint::Kind::Board
@@ -58,7 +58,7 @@ bool World::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
     auto add = [&](const char* name, Vec3 size, Collider collider, Material material) {
         registry.add(e, Transform::at(d.position, size));
         registry.add(e, collider);
-        registry.add(e, MeshRenderer{mesh(name), material});
+        registry.add(e, MeshRenderer{assets.mesh(name), material});
     };
 
     if (d.kind == "player") {
@@ -100,7 +100,7 @@ bool World::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
         registry.add(e, PointLight{{}, 8});
         registry.add(e, Goal{});
     } else {
-        return Level::spawn(e, d, mesh);
+        return Level::spawn(e, d, assets);
     }
     return true;
 }

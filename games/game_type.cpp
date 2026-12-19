@@ -11,9 +11,9 @@ class Sandbox : public GameType {
 public:
     std::string id() const override { return "sandbox"; }
     std::string description() const override { return "no rules, just physics: fly around and throw things"; }
-    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) const override {
+    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, AssetSource& assets) const override {
         auto level = std::make_unique<Level>();
-        level->populate(scene, mesh);
+        level->populate(scene, assets);
         return level;
     }
     void start(Stage& stage, const std::string& scene, bool) const override {
@@ -46,9 +46,9 @@ public:
     std::string id() const override { return "lua"; }
     std::string description() const override { return "your own rules, written in lua inside the editor"; }
     bool runsScripts() const override { return true; }
-    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) const override {
+    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, AssetSource& assets) const override {
         auto level = std::make_unique<Level>();
-        level->populate(scene, mesh);
+        level->populate(scene, assets);
         return level;
     }
     void start(Stage& stage, const std::string& scene, bool) const override {
@@ -96,8 +96,8 @@ public:
     std::string id() const override { return "marble"; }
     std::string description() const override { return "roll a ball, collect the gems, reach the goal"; }
     std::vector<Kind> kinds() const override { return World::kinds(); }
-    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) const override {
-        return std::make_unique<World>(scene, mesh);
+    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, AssetSource& assets) const override {
+        return std::make_unique<World>(scene, assets);
     }
     void start(Stage& stage, const std::string& scene, bool bot) const override {
         bind(stage.input);

@@ -26,7 +26,8 @@ const std::vector<Kind>& Level::basicKinds() {
     using T = Field::Type;
     static const std::vector<Kind> kinds = [] {
         const std::vector<Field> look = {
-            {"color", T::Color, "0.7,0.7,0.75", "surface colour"},
+            {"color", T::Color, "0.7,0.7,0.75", "surface colour, tints the texture"},
+            {"texture", T::Texture, "", "a png from the textures folder"},
             {"roughness", T::Number, "0.7", "0 is shiny, 1 is matte"},
             {"glow", T::Number, "0", "light of its own"},
         };
@@ -42,7 +43,8 @@ const std::vector<Kind>& Level::basicKinds() {
         };
         return std::vector<Kind>{
             {"box", "solid box, static unless it has mass",
-             join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}}, look), body), moverFields())},
+             join(join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}}, look),
+                            {{"tile", T::Number, "2", "units until the texture repeats", 0.05f}}), body), moverFields())},
             {"sphere", "solid ball, static unless it has mass",
              join(join({{"radius", T::Number, "0.5", "", 0.05f}}, look), body)},
             {"mesh", "a model from the meshes folder, without collision",
@@ -59,14 +61,16 @@ const std::vector<Kind>& Level::basicKinds() {
     return kinds;
 }
 
-void Level::populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) {
-    for (const EntityDesc& d : scene) entities.push_back(add(d, mesh));
+bool Level::takesTexture(const std::string& kind) { return kind == "box" || kind == "sphere" || kind == "mesh"; }
+
+void Level::populate(const std::vector<EntityDesc>& scene, AssetSource& assets) {
+    for (const EntityDesc& d : scene) entities.push_back(add(d, assets));
 }
 
-Entity Level::add(const EntityDesc& d, const MeshLookup& mesh) {
+Entity Level::add(const EntityDesc& d, AssetSource& assets) {
     Entity e = registry.create();
     try {
-        if (!spawn(e, d, mesh))
+        if (!spawn(e, d, assets))
             throw std::runtime_error("line " + std::to_string(d.line) + ": unknown kind '" + d.kind + "'");
     } catch (...) {
         registry.destroy(e);
@@ -87,8 +91,13 @@ bool Level::addMover(Entity e, const EntityDesc& d) {
     return true;
 }
 
-bool Level::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
-    Material material{d.vec3("color", {0.7f, 0.7f, 0.75f}), d.number("roughness", 0.7f), d.number("glow", 0), 0};
+bool Level::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
+    const std::string* texture = d.find("texture");
+    Material material;
+    material.color = d.vec3("color", texture ? Vec3{1, 1, 1} : Vec3{0.7f, 0.7f, 0.75f});
+    material.roughness = d.number("roughness", 0.7f);
+    material.emissive = d.number("glow", 0);
+    if (texture) material.texture = assets.texture(*texture);
     const float mass = d.number("mass", 0);
     auto addBody = [&] {
         if (mass <= 0) return;
@@ -101,22 +110,23 @@ bool Level::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
 
     if (d.kind == "box") {
         Vec3 size = d.vec3("size", {1, 1, 1});
-        if (mass <= 0) material.grid = 0.18f;
+        if (texture) material.tile = std::max(d.number("tile", 2), 0.05f);
+        else if (mass <= 0) material.grid = 0.18f;
         registry.add(e, Transform::at(d.position, size));
         registry.add(e, Collider::box(size, d.has("trigger")));
-        registry.add(e, MeshRenderer{mesh("cube"), material});
+        registry.add(e, MeshRenderer{assets.mesh("cube"), material});
         if (!addMover(e, d)) addBody();
     } else if (d.kind == "sphere") {
         float radius = d.number("radius", 0.5f);
-        if (mass > 0) material.grid = -1;  // a stripe, so you can see it roll
+        if (mass > 0 && !texture) material.grid = -1;  // a stripe, so you can see it roll
         registry.add(e, Transform::at(d.position, Vec3{2, 2, 2} * radius));
         registry.add(e, Collider::sphere(radius, d.has("trigger")));
-        registry.add(e, MeshRenderer{mesh("sphere"), material});
+        registry.add(e, MeshRenderer{assets.mesh("sphere"), material});
         addBody();
     } else if (d.kind == "mesh") {
         const std::string* name = d.find("mesh");
         registry.add(e, Transform::at(d.position, d.vec3("size", {1, 1, 1})));
-        registry.add(e, MeshRenderer{mesh(name ? *name : "cube"), material});
+        registry.add(e, MeshRenderer{assets.mesh(name ? *name : "cube"), material});
     } else if (d.kind == "light") {
         registry.add(e, Transform::at(d.position));
         registry.add(e, PointLight{d.vec3("color", {1, 0.9f, 0.7f}) * d.number("strength", 1), d.number("radius", 8)});

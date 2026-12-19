@@ -8,7 +8,7 @@ constexpr size_t kMaxThrown = 60;  // the oldest ball goes first
 
 void SandboxScene::enter(Stage& stage) {
     std::vector<EntityDesc> scene = stage.loadScene(name_);
-    level_.populate(scene, [&](const std::string& name) { return stage.assets.mesh(name); });
+    level_.populate(scene, stage.assets);
     Vec3 look;
     for (const EntityDesc& d : scene)
         if (d.kind == "camera") {

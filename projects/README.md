@@ -7,9 +7,12 @@ my-game/
   project.kiln     name, game and start scene
   scenes/*.scene   sorted by name, which is also the order of the levels
   meshes/*.obj
+  textures/*.png
+  scripts/*.lua    for the game type lua
 ```
 
-`game` picks the rules: `sandbox` or `marble`.
+`game` picks the rules: `lua`, `sandbox` or `marble`. How scripts work is in
+[docs/scripting.md](../docs/scripting.md).
 
 The editor writes all of this for you, but it is plain text, so a normal text
 editor or git works too. A scene has one entity per line:
@@ -24,10 +27,13 @@ are centres.
 | `sphere` | `radius`, the look and body keys |
 | `mesh` | `mesh=name` `size=x,y,z`, the look keys. No collision |
 | `light` | `color=r,g,b` `strength` `radius` |
-| `camera` | `look=x,y,z`, where the sandbox starts |
+| `camera` | `look=x,y,z`, where the view starts |
+| `empty` | nothing to see, a place for a script |
 
-- look: `color=r,g,b` `roughness` `glow`
-- body: `mass` (0 never moves) `friction` `bounce`
+- look: `color=r,g,b` `texture=name` `roughness` `glow`. Boxes also take `tile`, the
+  units until the texture repeats
+- body: `mass` (0 never moves) `friction` `bounce` `trigger=1` (lets things through)
+- in lua projects every kind takes `name` and `script`
 - moving: `to=x,y,z` is the other end, `speed` in units per second, `pause` is the
   rest at each end in seconds
 

@@ -26,7 +26,7 @@ struct PlayerInput {
 /// tests can run it too.
 class World : public kiln::Level {
 public:
-    World(const std::vector<kiln::EntityDesc>& scene, const kiln::MeshLookup& mesh);
+    World(const std::vector<kiln::EntityDesc>& scene, kiln::AssetSource& assets);
     /// Throws std::runtime_error if something needed to play is missing. An
     /// unfinished level can still be shown in the editor.
     void requirePlayable();
@@ -42,7 +42,7 @@ public:
     bool grounded = false;
 
 private:
-    bool spawn(kiln::Entity e, const kiln::EntityDesc& d, const kiln::MeshLookup& mesh) override;
+    bool spawn(kiln::Entity e, const kiln::EntityDesc& d, kiln::AssetSource& assets) override;
     void respawn();
     void movePlayer(const PlayerInput& input, float dt);
     void handleContacts();

@@ -5,6 +5,15 @@
 
 namespace kiln {
 
+namespace {
+/// Every side shows the whole texture, upright on the four walls.
+Vertex cubeVertex(Vec3 p, Vec3 n) {
+    if (n.y != 0) return {p, n, p.x + 0.5f, p.z + 0.5f};
+    float across = n.x != 0 ? -p.z * n.x : p.x * n.z;
+    return {p, n, across + 0.5f, 0.5f - p.y};
+}
+}  // namespace
+
 MeshData makeCube() {
     MeshData mesh;
     for (int axis = 0; axis < 3; ++axis)
@@ -15,7 +24,7 @@ MeshData makeCube() {
             v[(axis + 2) % 3] = 0.5f * side;  // flips the winding with the side
             Vec3 c = n * 0.5f;
             for (Vec3 p : {c - u - v, c + u - v, c + u + v, c - u - v, c + u + v, c - u + v})
-                mesh.vertices.push_back({p, n});
+                mesh.vertices.push_back(cubeVertex(p, n));
         }
     return mesh;
 }
@@ -25,7 +34,7 @@ MeshData makeSphere() {
     auto point = [](int ring, int segment) {
         float theta = kPi * float(ring) / kRings, phi = 2 * kPi * float(segment) / kSegments;
         Vec3 n{std::sin(theta) * std::cos(phi), std::cos(theta), -std::sin(theta) * std::sin(phi)};
-        return Vertex{n * 0.5f, n};
+        return Vertex{n * 0.5f, n, 2 * float(segment) / kSegments, float(ring) / kRings};
     };
     MeshData mesh;
     for (int r = 0; r < kRings; ++r)
@@ -37,7 +46,7 @@ MeshData makeSphere() {
 }
 
 MeshData parseObj(std::istream& in) {
-    std::vector<Vec3> positions, normals;
+    std::vector<Vec3> positions, normals, uvs;
     MeshData mesh;
     std::string text;
     for (int line = 1; std::getline(in, text); ++line) {
@@ -51,6 +60,10 @@ MeshData parseObj(std::istream& in) {
             Vec3 p;
             if (!(words >> p.x >> p.y >> p.z)) fail("expected three numbers");
             (tag == "v" ? positions : normals).push_back(p);
+        } else if (tag == "vt") {
+            Vec3 p;
+            if (!(words >> p.x >> p.y)) fail("expected two numbers");
+            uvs.push_back(p);
         } else if (tag == "f") {
             // Indices start at 1; negative ones count back from the end.
             auto lookup = [&](const std::string& s, const std::vector<Vec3>& from) {
@@ -65,7 +78,12 @@ MeshData parseObj(std::istream& in) {
             for (std::string corner; words >> corner;) {  // v, v/t, v//n or v/t/n
                 size_t s1 = corner.find('/');
                 size_t s2 = s1 == std::string::npos ? s1 : corner.find('/', s1 + 1);
-                Vertex v{lookup(corner.substr(0, s1), positions), {}};
+                Vertex v{lookup(corner.substr(0, s1), positions), {}, 0, 0};
+                if (s1 != std::string::npos && s1 + 1 < std::min(s2, corner.size())) {
+                    Vec3 uv = lookup(corner.substr(s1 + 1, s2 - s1 - 1), uvs);
+                    v.u = uv.x;
+                    v.v = 1 - uv.y;  // obj counts from the bottom
+                }
                 if (s2 != std::string::npos) v.normal = lookup(corner.substr(s2 + 1), normals);
                 else hasNormals = false;
                 corners.push_back(v);

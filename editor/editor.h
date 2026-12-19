@@ -2,6 +2,7 @@
 #include "app.h"
 #include "document.h"
 #include "game_type.h"
+#include "pictures.h"
 #include "player.h"
 #include "project.h"
 #include <functional>
@@ -74,6 +75,10 @@ private:
 
     // panels.cpp
     void hub();
+    /// One project in the list. Does nothing else until it returns.
+    void projectCard(const kiln::Project& project, float width);
+    void newProjectDialog();
+    void projectDialogs();
     void menuBar();
     void shortcuts();
     void dockspace();
@@ -104,13 +109,18 @@ private:
     kiln::App& app_;
     std::string projectsFolder_;
     std::vector<kiln::Project> projects_;
+    Pictures pictures_;
+    std::function<void()> chosen_;    // what was clicked in the project list
+    kiln::Project target_;            // of the rename and delete dialogs
     std::unique_ptr<Session> session_;
     std::unique_ptr<Player> player_;  // a project running in the whole window
 
     // dialogs
     std::function<void()> pending_;  // waits for the unsaved work question
     bool askUnsaved_ = false, askScene_ = false, askScript_ = false, showKeys_ = false;
-    std::string newProject_, newName_, dialogError_;
+    bool askProject_ = false, askRename_ = false, askDelete_ = false;
+    bool typeAgain_ = false;  // a name was refused, so its text box gets the focus back
+    std::string newProject_, newName_, dialogError_, treeFilter_;
     int newProjectType_ = 0;
 
     // viewport

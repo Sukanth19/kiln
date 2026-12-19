@@ -29,11 +29,12 @@ void applyStyle(float scale) {
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle();
     ImGui::StyleColorsDark(&s);
-    s.WindowRounding = s.ChildRounding = s.PopupRounding = 6;
-    s.FrameRounding = s.GrabRounding = s.TabRounding = 4;
-    s.WindowPadding = {10, 10};
-    s.FramePadding = {8, 5};
-    s.ItemSpacing = {8, 6};
+    s.WindowRounding = s.ChildRounding = s.PopupRounding = 8;
+    s.FrameRounding = s.GrabRounding = s.TabRounding = 5;
+    s.WindowPadding = {12, 12};
+    s.FramePadding = {9, 5};
+    s.ItemSpacing = {8, 7};
+    s.ScrollbarSize = 11;
     s.WindowBorderSize = s.PopupBorderSize = 1;
     s.TabBarOverlineSize = 2;
     s.WindowMenuButtonPosition = ImGuiDir_None;
@@ -71,6 +72,8 @@ void applyStyle(float scale) {
     set(ImGuiCol_TabDimmedSelectedOverline, 0.35f, 0.30f, 0.27f);
     set(ImGuiCol_DockingPreview, 1.0f, 0.52f, 0.22f, 0.5f);
     set(ImGuiCol_TextSelectedBg, 0.85f, 0.38f, 0.14f, 0.45f);
+    set(ImGuiCol_ScrollbarBg, 0, 0, 0, 0);
+    set(ImGuiCol_ModalWindowDimBg, 0, 0, 0, 0.6f);
     s.ScaleAllSizes(scale);
     s.FontScaleDpi = scale;
 }
@@ -78,7 +81,7 @@ void applyStyle(float scale) {
 }  // namespace
 
 Editor::Editor(App& app, std::string projectsFolder, const Project* project)
-    : app_(app), projectsFolder_(std::move(projectsFolder)) {
+    : app_(app), projectsFolder_(std::move(projectsFolder)), pictures_(app.renderer()) {
     SDL_SetLogOutputFunction(logToConsole, nullptr);
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
@@ -130,6 +133,11 @@ bool Editor::attempt(const std::function<void()>& action) {
 void Editor::refreshProjects() {
     std::vector<std::string> problems;
     projects_ = Project::list(projectsFolder_, problems);
+    // Your own come first, the last one you worked on at the top.
+    std::stable_sort(projects_.begin(), projects_.end(), [](const Project& a, const Project& b) {
+        return a.sample != b.sample ? b.sample : !a.sample && a.changed() > b.changed();
+    });
+    pictures_.clear();
     for (const std::string& p : problems) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", p.c_str());
 }
 
@@ -138,6 +146,8 @@ void Editor::openProject(const Project& project) {
         const GameType* type = findGameType(project.game);
         if (!type) throw std::runtime_error("project " + project.name + " wants an unknown game: " + project.game);
         stop();
+        pictures_.clear();
+        treeFilter_.clear();
         session_ = std::make_unique<Session>(project, type, app_.renderer());
         session_->kinds = type->kinds();
         for (Kind k : Level::basicKinds()) {
@@ -317,6 +327,7 @@ void Editor::frame(App& app, float dt) {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    pictures_.beginFrame();
     if (session_) {
         menuBar();
         shortcuts();

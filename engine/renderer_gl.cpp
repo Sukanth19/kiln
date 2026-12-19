@@ -583,6 +583,31 @@ void Renderer::particle(Vec3 position, float radius, Vec3 color, float alpha, bo
 
 unsigned Renderer::viewportTexture() const { return impl_->view.texture; }
 
+std::vector<unsigned char> Renderer::viewportPixels() const {
+    const Impl::Target& view = impl_->view;
+    const size_t row = size_t(view.width) * 4, height = size_t(view.height);
+    std::vector<unsigned char> raw(row * height), out(row * height);
+    glBindFramebuffer(GL_FRAMEBUFFER, view.fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, view.width, view.height, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    for (size_t y = 0; y < height; ++y) std::copy_n(&raw[(height - 1 - y) * row], row, &out[y * row]);
+    return out;
+}
+
+unsigned Renderer::createImage(int width, int height, const unsigned char* pixels) {
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    return id;
+}
+
+void Renderer::destroyImage(unsigned id) { glDeleteTextures(1, &id); }
+
 void Renderer::clearWindow(int width, int height, Vec3 c) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);

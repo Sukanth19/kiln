@@ -1,3 +1,4 @@
 name = sandbox
 game = sandbox
 start = blocks
+sample = yes

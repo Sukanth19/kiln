@@ -51,6 +51,11 @@ public:
 
     /// Opengl texture with the last frame drawn with toViewport.
     unsigned viewportTexture() const;
+    /// The same frame as rgba bytes, top row first.
+    std::vector<unsigned char> viewportPixels() const;
+    /// Rgba bytes to an opengl texture for the panels of the editor.
+    unsigned createImage(int width, int height, const unsigned char* pixels);
+    void destroyImage(unsigned id);
     /// Clears the window, for frames that only show the editor.
     void clearWindow(int width, int height, Vec3 color);
 

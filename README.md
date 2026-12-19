@@ -21,10 +21,10 @@ It comes with three sample projects:
 
 ## Features
 
-- **Editor** with a 3D viewport, move and scale arrows, inspector, undo, files and a console
+- **Editor** with a 3D viewport, tools to move, rotate and scale, inspector, undo, files and a console
 - **Play in the editor**, with pause and single steps, also with unsaved changes
 - **Lua scripts** for game logic, written in the editor, see [docs/scripting.md](docs/scripting.md)
-- **Projects** made in the editor and stored as plain text
+- **Projects** made, copied, renamed and deleted in the editor, stored as plain text
 - **Particles and glow** for fire, dust and sparks
 - **Textures** from PNG files and **sounds** from WAV files
 - **ECS** with sparse set storage and generational entity handles
@@ -58,7 +58,11 @@ cmake --build build
 
 ### Using the editor
 
-Pick a project or make a new one. Click things to select them, drag the arrows to
+Pick a project or make a new one. The `...` button of a project copies, renames or
+deletes it. Deleted projects go to the trash of your desktop, so you can get them back.
+The samples cannot be deleted, but you can copy one and change the copy.
+
+Click things to select them, drag the arrows to
 move them, change the rest in the inspector and press F5 to play.
 
 | key | action |
@@ -66,7 +70,7 @@ move them, change the rest in the inspector and press F5 to play.
 | left click | select |
 | right drag | look around, with WASD and QE to fly |
 | middle drag, wheel | pan, go closer |
-| W, E | move tool, scale tool |
+| W, E, R | move, rotate, scale |
 | F | focus the selection |
 | Ctrl+D, Del | duplicate, delete |
 | Ctrl+Z, Ctrl+Y | undo, redo |
@@ -296,6 +300,7 @@ editor/
   editor.*           projects, saving, playing
   panels.cpp         project list, scene tree, inspector, files, console
   viewport.cpp       camera, picking, arrows
+  pictures.*         previews of projects and textures
   player.*           runs a project without the editor
 games/             game_type.h, script/, sandbox/ and marble/
 projects/          the sample projects, and the ones you make

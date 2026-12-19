@@ -34,18 +34,22 @@ std::shared_ptr<const Sound> Assets::sound(const std::string& name) {
 
 TextureHandle Assets::texture(const std::string& name) {
     if (auto it = textures_.find(name); it != textures_.end()) return it->second;
-    std::string file = root_ + "/textures/" + name + ".png";
+    const Picture p = loadPicture(root_ + "/textures/" + name + ".png");
+    return textures_[name] = renderer_.createTexture(p.width, p.height, p.pixels.data());
+}
+
+Picture Assets::loadPicture(const std::string& file) {
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> raw(SDL_LoadSurface(file.c_str()), SDL_DestroySurface);
     if (!raw) throw std::runtime_error("cannot load texture " + file + ": " + SDL_GetError());
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> rgba(
         SDL_ConvertSurface(raw.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
     if (!rgba) throw std::runtime_error("cannot convert texture " + file + ": " + SDL_GetError());
     // Rows can have padding at the end.
-    const int w = rgba->w, h = rgba->h;
-    std::vector<unsigned char> pixels(size_t(w) * size_t(h) * 4);
-    for (int y = 0; y < h; ++y)
-        SDL_memcpy(&pixels[size_t(y) * size_t(w) * 4], static_cast<char*>(rgba->pixels) + y * rgba->pitch, size_t(w) * 4);
-    return textures_[name] = renderer_.createTexture(w, h, pixels.data());
+    Picture p{rgba->w, rgba->h, std::vector<unsigned char>(size_t(rgba->w) * size_t(rgba->h) * 4)};
+    const size_t row = size_t(p.width) * 4;
+    for (int y = 0; y < p.height; ++y)
+        SDL_memcpy(&p.pixels[size_t(y) * row], static_cast<char*>(rgba->pixels) + y * rgba->pitch, row);
+    return p;
 }
 
 }  // namespace kiln

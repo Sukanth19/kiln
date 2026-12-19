@@ -1,3 +1,4 @@
 name = coins
 game = lua
 start = main
+sample = yes

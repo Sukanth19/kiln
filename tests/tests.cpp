@@ -410,6 +410,61 @@ static void testProjects(const std::string& folder) {
     CHECK(problems.empty());
 }
 
+static void testManagingProjects(const std::string& folder) {
+    namespace fs = std::filesystem;
+    // Never the real trash.
+    const std::string trash = folder + "/data/Trash", home = folder + "/projects";
+    setenv("XDG_DATA_HOME", (folder + "/data").c_str(), 1);
+    fs::create_directories(home);
+    const std::string scene = "box 0 0 0\n";
+    Project p = Project::create(home, "mine", "sandbox", scene);
+    Project::create(home, "other", "sandbox", scene);
+
+    const Project copy = p.copy(), second = p.copy();
+    CHECK(copy.name == "mine-copy" && second.name == "mine-copy-2" && Project::load(copy.folder).name == "mine-copy");
+    CHECK(readText(copy.scenePath("main")) == scene && fs::exists(p.folder));
+    CHECK(!errorOf([&] { p.rename("other"); }).empty() && !errorOf([&] { p.rename("../x"); }).empty());
+    CHECK(p.name == "mine" && fs::exists(home + "/mine"));
+    p.rename("better");
+    CHECK(!fs::exists(home + "/mine") && Project::load(home + "/better").name == "better");
+
+    p.remove();
+    CHECK(!fs::exists(home + "/better") && readText(trash + "/files/better/scenes/main.scene") == scene);
+    const std::string info = readText(trash + "/info/better.trashinfo");
+    CHECK(info.find("[Trash Info]\nPath=/") == 0 && info.find("/projects/better\nDeletionDate=20") != std::string::npos);
+    CHECK(!errorOf([&] { p.remove(); }).empty());  // already gone
+    Project again = Project::create(home, "better", "sandbox", scene);
+    again.remove();  // does not replace the first one
+    CHECK(fs::exists(trash + "/files/better") && fs::exists(trash + "/files/better-2"));
+    std::vector<std::string> problems;
+    CHECK(Project::list(home, problems).size() == 3 && problems.empty());  // the others are untouched
+
+    // A folder that is a link: only the link goes.
+    fs::create_directories(folder + "/elsewhere");
+    Project far = Project::create(folder + "/elsewhere", "far", "sandbox", scene);
+    fs::create_directory_symlink(fs::absolute(far.folder), home + "/link");
+    Project::load(home + "/link").remove();
+    CHECK(!fs::exists(fs::symlink_status(home + "/link")) && fs::exists(far.scenePath("main")));
+
+    // Samples stay, a copy of one is an ordinary project.
+    int samples = 0;
+    for (const Project& q : Project::list(KILN_PROJECTS_DIR, problems)) {
+        if (!q.sample) continue;
+        ++samples;
+        const std::string there = home + "/" + q.name;
+        fs::copy(q.folder, there, fs::copy_options::recursive);
+        Project s = Project::load(there);
+        CHECK(!errorOf([&] { s.remove(); }).empty() && !errorOf([&] { s.rename("x"); }).empty() && fs::exists(there));
+        s.save();
+        CHECK(Project::load(there).sample);
+        const Project own = s.copy();
+        CHECK(!own.sample && !Project::load(own.folder).sample && own.scenes() == s.scenes());
+        own.remove();
+        CHECK(!fs::exists(own.folder));
+    }
+    CHECK(samples == 3);
+}
+
 /// Runs a few scripts without a window. Each entity is `kind x y z keys`.
 struct ScriptRun {
     Level level;
@@ -714,6 +769,7 @@ int main() {
     std::filesystem::create_directories(folder);
     testDocument(folder.string());
     testProjects(folder.string());
+    testManagingProjects(folder.string() + "/managing");
     std::filesystem::remove_all(folder);
     testSandbox();
     testLevels();

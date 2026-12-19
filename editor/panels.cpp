@@ -2,6 +2,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"  // dock builder
 #include "imgui_stdlib.h"
+#include <cctype>
+#include <chrono>
 #include <filesystem>
 
 using namespace kiln;
@@ -18,6 +20,27 @@ bool accentButton(const char* label, ImVec2 size = {0, 0}) {
     bool clicked = ImGui::Button(label, size);
     ImGui::PopStyleColor(2);
     return clicked;
+}
+bool dangerButton(const char* label) {
+    ImGui::PushStyleColor(ImGuiCol_Button, {0.62f, 0.16f, 0.15f, 1});
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, {0.78f, 0.22f, 0.20f, 1});
+    bool clicked = ImGui::Button(label);
+    ImGui::PopStyleColor(2);
+    return clicked;
+}
+void dimmed(const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+std::string ago(std::filesystem::file_time_type time) {
+    using namespace std::chrono;
+    const auto minutes = duration_cast<std::chrono::minutes>(std::filesystem::file_time_type::clock::now() - time).count();
+    auto text = [](long long n, const char* unit) { return std::to_string(n) + " " + unit + (n == 1 ? " ago" : "s ago"); };
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return text(minutes, "minute");
+    if (minutes < 60 * 24) return text(minutes / 60, "hour");
+    return text(minutes / (60 * 24), "day");
 }
 void heading(const char* text, float scale) {
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * scale);
@@ -36,92 +59,236 @@ void Editor::hub() {
                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PopStyleVar(2);
 
-    const float em = ImGui::GetFontSize();
-    const float width = std::min(ImGui::GetContentRegionAvail().x, em * 62);
-    ImGui::SetCursorPos({(v->WorkSize.x - width) / 2, v->WorkSize.y * 0.10f});
-    ImGui::BeginChild("page", {width, ImGui::GetContentRegionAvail().y});
+    const float em = ImGui::GetFontSize(), gap = em * 1.2f;
+    const float width = std::min(ImGui::GetContentRegionAvail().x - em * 2, em * 72);
+    ImGui::SetCursorPos({(v->WorkSize.x - width) / 2, v->WorkSize.y * 0.06f});
+    ImGui::BeginChild("page", {width + em * 0.6f + ImGui::GetStyle().ScrollbarSize, ImGui::GetContentRegionAvail().y});
+    const float top = ImGui::GetCursorPosY();
     ImGui::PushStyleColor(ImGuiCol_Text, kAccent);
     heading("kiln", 3.2f);
     ImGui::PopStyleColor();
-    ImGui::TextDisabled("a small 3d game engine. pick a project or start a new one.");
+    ImGui::TextDisabled("a small 3d game engine");
 #ifdef __EMSCRIPTEN__
     ImGui::TextDisabled("this is the browser version: what you make here is gone when you close the tab.");
 #endif
+    const float bottom = ImGui::GetCursorPosY();
+    ImGui::SetCursorPos({width - em * 11, top + em * 0.8f});
+    if (accentButton("+ New project", {em * 11, em * 2.6f})) askProject_ = true;
+    ImGui::SetCursorPosY(bottom);
+
+    if (!editorLog().empty() && editorLog().back().error)
+        ImGui::TextColored(kError, "%s", editorLog().back().text.c_str());
+
+    const int columns = std::max(1, int((width + gap) / (em * 19 + gap)));
+    const float card = (width - gap * float(columns - 1)) / float(columns);
+    auto grid = [&](bool samples) {
+        int shown = 0;
+        for (const Project& p : projects_) {
+            if (p.sample != samples) continue;
+            if (shown++ % columns > 0) ImGui::SameLine(0, gap);
+            projectCard(p, card);
+        }
+        return shown;
+    };
+    ImGui::Dummy({0, em * 0.6f});
+    heading("Your projects", 1.25f);
+    if (grid(false) == 0) dimmed("Nothing here yet. Start a new project, or make a copy of a sample to play around with.");
+    ImGui::Dummy({0, em * 0.6f});
+    heading("Samples", 1.25f);
+    if (grid(true) == 0) dimmed("There are no samples in this folder.");
     ImGui::Dummy({0, em});
-
-    ImGui::BeginChild("projects", {width * 0.60f, 0});
-    heading("Projects", 1.25f);
-    if (projects_.empty()) ImGui::TextDisabled("none yet, make one on the right");
-    for (const Project& p : projects_) {
-        ImGui::PushID(p.folder.c_str());
-        ImGui::BeginChild("card", {0, 0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-        heading(p.name.c_str(), 1.15f);
-        const GameType* type = findGameType(p.game);
-        size_t scenes = p.scenes().size();
-        ImGui::TextDisabled("%s  |  %zu %s", p.game.c_str(), scenes, scenes == 1 ? "scene" : "scenes");
-        ImGui::TextWrapped("%s", type ? type->description().c_str() : "this version does not know this game");
-        ImGui::BeginDisabled(!type);
-        bool open = accentButton("Open in editor");
-        ImGui::SameLine();
-        bool start = ImGui::Button("Play");
-        ImGui::EndDisabled();
-        ImGui::EndChild();
-        ImGui::PopID();
-        if (open) {
-            openProject(Project(p));
-            break;
-        }
-        if (start) {
-            run(Project(p));
-            break;
-        }
-    }
     ImGui::EndChild();
+    ImGui::End();
 
-    ImGui::SameLine(0, em * 1.5f);
-    ImGui::BeginChild("new", {0, 0});
-    heading("New project", 1.25f);
+    newProjectDialog();
+    projectDialogs();
+    // Only now, because it can change the list that was just drawn.
+    if (auto action = std::move(chosen_)) {
+        chosen_ = nullptr;
+        action();
+    }
+}
+
+void Editor::projectCard(const Project& p, float width) {
+    const GameType* type = findGameType(p.game);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize(), picture = width * float(Pictures::kHeight) / float(Pictures::kWidth);
+    ImGui::PushID(p.folder.c_str());
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, {0.14f, 0.135f, 0.135f, 1});
+    const float height = picture + em * 2.9f + ImGui::GetFrameHeight() + em * 1.5f;
+    ImGui::BeginChild("card", {width, height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+
+    // The picture is a big button.
+    const ImVec2 corner = ImGui::GetCursorScreenPos(), end{corner.x + width, corner.y + picture};
+    if (ImGui::InvisibleButton("picture", {width, picture}) && type) chosen_ = [this, p] { openProject(p); };
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (const unsigned image = pictures_.ofProject(p))
+        draw->AddImageRounded(ImTextureID(image), corner, end, {0, 0}, {1, 1}, IM_COL32_WHITE, style.ChildRounding,
+                              ImDrawFlags_RoundCornersTop);
+    if (hovered) {
+        draw->AddRectFilled(corner, end, IM_COL32(0, 0, 0, 90), style.ChildRounding, ImDrawFlags_RoundCornersTop);
+        const char* hint = type ? "open in the editor" : "this version does not know this game";
+        const ImVec2 size = ImGui::CalcTextSize(hint);
+        draw->AddText({(corner.x + end.x - size.x) / 2, (corner.y + end.y - size.y) / 2}, IM_COL32_WHITE, hint);
+    }
+
+    ImGui::SetCursorPos({em * 0.8f, picture + em * 0.6f});
+    ImGui::BeginGroup();
+    heading(p.name.c_str(), 1.15f);
+    const size_t scenes = p.scenes().size();
+    std::string about = p.game + ", " + std::to_string(scenes) + (scenes == 1 ? " scene" : " scenes");
+    if (!p.sample) about += ", " + ago(p.changed());
+    ImGui::TextDisabled("%s", about.c_str());
+    if (type) ImGui::SetItemTooltip("%s", type->description().c_str());
+    ImGui::BeginDisabled(!type);
+    if (accentButton("Edit")) chosen_ = [this, p] { openProject(p); };
+    ImGui::SameLine();
+    if (ImGui::Button("Play")) chosen_ = [this, p] { run(p); };
+    ImGui::EndDisabled();
+    ImGui::SameLine(width - em * 1.6f - ImGui::CalcTextSize("...").x - style.FramePadding.x * 2);
+    ImGui::PopStyleVar();
+    if (ImGui::Button("...")) ImGui::OpenPopup("more");
+    ImGui::SetItemTooltip(p.sample ? "copy" : "copy, rename, delete");
+    if (ImGui::BeginPopup("more")) {
+        if (ImGui::MenuItem("Make a copy"))
+            chosen_ = [this, p] {
+                attempt([&] { p.copy(); });
+                refreshProjects();
+            };
+        if (!p.sample) {
+            if (ImGui::MenuItem("Rename...")) target_ = p, askRename_ = true;
+            ImGui::Separator();
+            ImGui::PushStyleColor(ImGuiCol_Text, kError);
+            if (ImGui::MenuItem("Delete...")) target_ = p, askDelete_ = true;
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::EndGroup();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopID();
+}
+
+void Editor::newProjectDialog() {
+    if (askProject_) {
+        dialogError_.clear();
+        ImGui::OpenPopup("New project");
+    }
+    askProject_ = false;
+    const float em = ImGui::GetFontSize();
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({em * 28, 0});
+    if (!ImGui::BeginPopupModal("New project", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) return;
     ImGui::TextDisabled("name");
+    if (ImGui::IsWindowAppearing() || typeAgain_) ImGui::SetKeyboardFocusHere();
+    typeAgain_ = false;
     ImGui::SetNextItemWidth(-1);
-    bool enter = ImGui::InputTextWithHint("##name", "my-game", &newProject_, ImGuiInputTextFlags_EnterReturnsTrue);
+    bool go = ImGui::InputTextWithHint("##name", "my-game", &newProject_, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::Dummy({0, em * 0.2f});
     ImGui::TextDisabled("start from");
     const auto& types = gameTypes();
     for (int i = 0; i < int(types.size()); ++i) {
-        ImGui::RadioButton(types[size_t(i)]->id().c_str(), &newProjectType_, i);
-        ImGui::Indent();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", types[size_t(i)]->description().c_str());
-        ImGui::PopStyleColor();
-        ImGui::Unindent();
+        ImGui::PushID(i);
+        const ImVec2 at = ImGui::GetCursorPos();
+        if (ImGui::Selectable("##type", newProjectType_ == i, ImGuiSelectableFlags_NoAutoClosePopups, {0, em * 2.9f}))
+            newProjectType_ = i;
+        const ImVec2 after = ImGui::GetCursorPos();
+        ImGui::SetCursorPos({at.x + em * 0.6f, at.y + em * 0.3f});
+        ImGui::BeginGroup();
+        ImGui::TextUnformatted(types[size_t(i)]->id().c_str());
+        ImGui::TextDisabled("%s", types[size_t(i)]->description().c_str());
+        ImGui::EndGroup();
+        ImGui::SetCursorPos(after);
+        ImGui::PopID();
     }
     ImGui::Dummy({0, em * 0.2f});
-    if (accentButton("Create project", {-1, 0}) || enter) {
+    if (!dialogError_.empty()) ImGui::TextColored(kError, "%s", dialogError_.c_str());
+    go |= accentButton("Create");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (go) {
         try {
             const GameType& type = *types[size_t(newProjectType_)];
             Project p = Project::create(projectsFolder_, newProject_, type.id(), type.starterScene());
             for (const auto& [name, source] : type.starterScripts()) writeText(p.scriptPath(name), source);
             newProject_.clear();
-            dialogError_.clear();
-            refreshProjects();
-            openProject(p);
+            ImGui::CloseCurrentPopup();
+            chosen_ = [this, p] {
+                refreshProjects();
+                openProject(p);
+            };
         } catch (const std::exception& e) {
             dialogError_ = e.what();
+            typeAgain_ = true;
         }
     }
-    if (!dialogError_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kError);
-        ImGui::TextWrapped("%s", dialogError_.c_str());
-        ImGui::PopStyleColor();
+    ImGui::EndPopup();
+}
+
+void Editor::projectDialogs() {
+    auto center = [] {
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    };
+    // Closes the dialog if the action works, and shows what went wrong if not.
+    auto confirm = [&](const std::function<void()>& action) {
+        try {
+            action();
+            ImGui::CloseCurrentPopup();
+            chosen_ = [this] { refreshProjects(); };
+        } catch (const std::exception& e) {
+            dialogError_ = e.what();
+            typeAgain_ = true;
+        }
+    };
+    auto error = [&] {
+        if (!dialogError_.empty()) ImGui::TextColored(kError, "%s", dialogError_.c_str());
+    };
+
+    if (askRename_) {
+        newName_ = target_.name;
+        dialogError_.clear();
+        ImGui::OpenPopup("Rename project");
     }
-    if (!editorLog().empty() && editorLog().back().error) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kError);
-        ImGui::TextWrapped("%s", editorLog().back().text.c_str());
-        ImGui::PopStyleColor();
+    askRename_ = false;
+    center();
+    if (ImGui::BeginPopupModal("Rename project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::IsWindowAppearing() || typeAgain_) ImGui::SetKeyboardFocusHere();
+        typeAgain_ = false;
+        bool go = ImGui::InputText("##name", &newName_, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        error();
+        go |= accentButton("Rename");
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        else if (go && newName_ == target_.name) ImGui::CloseCurrentPopup();
+        else if (go) confirm([&] { target_.rename(newName_); });
+        ImGui::EndPopup();
     }
-    ImGui::EndChild();
-    ImGui::EndChild();
-    ImGui::End();
+
+    if (askDelete_) {
+        dialogError_.clear();
+        ImGui::OpenPopup("Delete project");
+    }
+    askDelete_ = false;
+    center();
+    if (ImGui::BeginPopupModal("Delete project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Delete \"%s\" with all its scenes and files?", target_.name.c_str());
+#ifdef __EMSCRIPTEN__
+        ImGui::TextDisabled("This cannot be undone.");
+#else
+        ImGui::TextDisabled("It goes to your trash, so you can still get it back.");
+#endif
+        error();
+        ImGui::Dummy({0, 4});
+        const bool go = dangerButton("Delete");
+        ImGui::SameLine();
+        // Enter does nothing here on purpose.
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        else if (go) confirm([&] { target_.remove(); });
+        ImGui::EndPopup();
+    }
 }
 
 void Editor::addMenu() {
@@ -247,26 +414,62 @@ void Editor::sceneTree() {
             ImGui::EndPopup();
         }
         ImGui::EndDisabled();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "search", &treeFilter_, ImGuiInputTextFlags_EscapeClearsAll);
+        auto contains = [&](const std::string& text) {
+            return std::search(text.begin(), text.end(), treeFilter_.begin(), treeFilter_.end(), [](char a, char b) {
+                       return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                   }) != text.end();
+        };
+        std::function<void()> action;  // from the menu, after the list is drawn
         ImGui::BeginChild("list");
         for (int i = 0; i < int(doc.entities().size()); ++i) {
             const EntityDesc& d = doc.entities()[size_t(i)];
+            const std::string* name = d.find("name");
+            const std::string *script = d.find("script"), *mesh = d.find("mesh");
+            const std::string detail = name ? *name : script ? *script + ".lua" : mesh ? *mesh : formatVec3(d.position);
+            if (!treeFilter_.empty() && !contains(d.kind) && !contains(detail)) continue;
             ImGui::PushID(i);
             if (ImGui::Selectable("##row", doc.selected() == i, ImGuiSelectableFlags_AllowDoubleClick)) {
                 doc.select(i);
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) frameSelection();
             }
+            if (ImGui::BeginPopupContextItem("menu")) {
+                if (ImGui::IsWindowAppearing()) doc.select(i);
+                if (ImGui::MenuItem("Focus", "F")) frameSelection();
+                ImGui::BeginDisabled(session_->stage != nullptr);
+                if (ImGui::MenuItem("Duplicate", "Ctrl+D")) action = [&doc] { doc.duplicate(); };
+                if (ImGui::MenuItem("Delete", "Del")) action = [&doc] { doc.removeSelected(); };
+                ImGui::EndDisabled();
+                ImGui::EndPopup();
+            }
             if (scrollTree_ && doc.selected() == i) {
                 ImGui::SetScrollHereY();
                 scrollTree_ = false;
             }
+            // A dot in the colour of the thing.
             ImGui::SameLine(0, 0);
+            const float size = ImGui::GetFontSize();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 middle{at.x + size * 0.4f, at.y + size * 0.5f};
+            ImVec4 color{0.55f, 0.53f, 0.51f, 1};
+            if (Level* level = session_->level.get(); level && size_t(i) < level->entities.size()) {
+                const Entity e = level->entities[size_t(i)];
+                if (const MeshRenderer* m = level->registry.tryGet<MeshRenderer>(e))
+                    color = {m->material.color.x, m->material.color.y, m->material.color.z, 1};
+                else if (const PointLight* l = level->registry.tryGet<PointLight>(e))
+                    color = {std::min(l->color.x, 1.0f), std::min(l->color.y, 1.0f), std::min(l->color.z, 1.0f), 1};
+            }
+            ImGui::GetWindowDrawList()->AddCircleFilled(middle, size * 0.27f, ImGui::GetColorU32(color));
+            ImGui::Dummy({size, size});
+            ImGui::SameLine(0, size * 0.2f);
             ImGui::TextUnformatted(d.kind.c_str());
             ImGui::SameLine();
-            const std::string* name = d.find("name");
-            ImGui::TextDisabled("%s", name ? name->c_str() : formatVec3(d.position).c_str());
+            ImGui::TextDisabled("%s", detail.c_str());
             ImGui::PopID();
         }
         ImGui::EndChild();
+        if (action) action();
     }
     ImGui::End();
 }
@@ -385,20 +588,45 @@ void Editor::inspector() {
             ImGui::Separator();
             // The id keeps a text box from carrying over to the next selection.
             ImGui::PushID(doc.selected());
-            if (ImGui::BeginTable("fields", 2, ImGuiTableFlags_SizingStretchProp)) {
+            auto table = [&](const char* id) {
+                if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false;
                 ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5);
                 ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+                return true;
+            };
+            const EntityDesc before = *d;  // a field can change the entity
+            if (table("fields")) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted("position");
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(-0.001f);
-                Vec3 p = d->position;
+                Vec3 p = before.position;
                 if (ImGui::DragFloat3("##position", &p.x, 0.05f, 0, 0, "%.2f")) doc.edit()->position = p;
                 if (ImGui::IsItemDeactivated()) doc.endEdit();
                 if (kind)
-                    for (const Field& f : kind->fields) fieldEditor(f);
+                    for (const Field& f : kind->fields)
+                        if (f.group.empty()) fieldEditor(f);
+                ImGui::EndTable();
+            }
+            std::vector<std::string> groups;
+            if (kind)
+                for (const Field& f : kind->fields)
+                    if (!f.group.empty() && std::find(groups.begin(), groups.end(), f.group) == groups.end())
+                        groups.push_back(f.group);
+            for (const std::string& group : groups) {
+                // Closed at first if nothing in it is set, but looks always matter.
+                bool used = group == "look";
+                for (const Field& f : kind->fields) used |= f.group == group && before.has(f.key);
+                ImGui::PushStyleColor(ImGuiCol_Header, {0.15f, 0.145f, 0.14f, 1});
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, {0.21f, 0.20f, 0.19f, 1});
+                const bool open = ImGui::CollapsingHeader(group.c_str(), used ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+                ImGui::PopStyleColor(2);
+                if (!open) continue;
+                if (!table(group.c_str())) continue;
+                for (const Field& f : kind->fields)
+                    if (f.group == group) fieldEditor(f);
                 ImGui::EndTable();
             }
             ImGui::PopID();
@@ -471,11 +699,24 @@ void Editor::files() {
         const bool takes = !session_->stage && session_->document.selection() &&
                            Level::takesTexture(session_->document.selection()->kind);
         ImGui::BeginDisabled(!takes);
-        for (const std::string& name : session_->project.textures())
-            if (ImGui::Selectable((name + ".png").c_str())) {
+        const float tile = ImGui::GetFontSize() * 3.6f;
+        const std::string* current = session_->document.selection() ? session_->document.selection()->find("texture") : nullptr;
+        for (const std::string& name : session_->project.textures()) {
+            const unsigned image = pictures_.ofFile(session_->project.folder + "/textures/" + name + ".png");
+            const bool used = current && *current == name;
+            if (used) ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+            const bool clicked = image ? ImGui::ImageButton(name.c_str(), ImTextureID(image), {tile, tile})
+                                       : ImGui::Button(name.c_str(), {tile, tile});
+            if (used) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s.png", name.c_str());
+            if (clicked) {
                 session_->document.edit()->set("texture", name);
                 session_->document.endEdit();
+                break;
             }
+            ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < tile + ImGui::GetStyle().FramePadding.x * 2) ImGui::NewLine();
+        }
         ImGui::EndDisabled();
         ImGui::EndChild();
     }
@@ -541,7 +782,8 @@ bool Editor::nameDialog(const char* title, bool& ask, const std::vector<std::str
     ask = false;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    if (ImGui::IsWindowAppearing() || typeAgain_) ImGui::SetKeyboardFocusHere();
+    typeAgain_ = false;
     bool go = ImGui::InputTextWithHint("##name", "name", &newName_, ImGuiInputTextFlags_EnterReturnsTrue);
     if (!dialogError_.empty()) ImGui::TextColored(kError, "%s", dialogError_.c_str());
     go |= accentButton("Create");
@@ -551,6 +793,7 @@ bool Editor::nameDialog(const char* title, bool& ask, const std::vector<std::str
         dialogError_ = !validName(newName_) ? "use letters, digits, - and _"
                        : std::find(taken.begin(), taken.end(), newName_) != taken.end() ? "that name is taken" : "";
         go = dialogError_.empty();
+        typeAgain_ = !go;
     }
     if (go || cancel) {
         dialogError_.clear();

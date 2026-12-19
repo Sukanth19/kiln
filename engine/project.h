@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@ struct Project {
     std::string name;
     std::string game;   // id of the game type that runs its scenes
     std::string start;  // first scene
+    bool sample = false;  // came with kiln, so it cannot be deleted or renamed
 
     std::string scenePath(const std::string& scene) const { return folder + "/scenes/" + scene + ".scene"; }
     /// Names without extension, sorted. This is also the order of the levels.
@@ -19,6 +21,15 @@ struct Project {
     std::vector<std::string> scripts() const;
     std::vector<std::string> textures() const;
     void save() const;
+    /// When something in it was last saved.
+    std::filesystem::file_time_type changed() const;
+
+    /// Moves the folder to the trash of the desktop. In a browser, where there
+    /// is none, it is gone. Both throw for samples, and like the ones below.
+    void remove() const;
+    void rename(const std::string& to);
+    /// A copy next to it that is not a sample. Returns it.
+    Project copy() const;
 
     /// These throw std::runtime_error.
     static Project load(const std::string& folder);

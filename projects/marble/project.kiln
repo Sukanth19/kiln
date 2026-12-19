@@ -1,3 +1,4 @@
 name = marble
 game = marble
 start = level1
+sample = yes

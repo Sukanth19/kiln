@@ -18,6 +18,7 @@ struct Field {
     std::string fallback;  // shown while the key is not set; empty: optional
     std::string help;
     float min = 0;         // for Number
+    std::string group = "";  // heading in the inspector, empty: at the top
 };
 struct Kind {
     std::string name, help;

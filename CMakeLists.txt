@@ -85,7 +85,7 @@ target_link_libraries(kiln_games PUBLIC kiln_engine marble_rules)
 
 # The editor, which can also run a project on its own.
 add_executable(kiln editor/main.cpp editor/editor.cpp editor/panels.cpp editor/viewport.cpp editor/document.cpp
-  editor/player.cpp)
+  editor/player.cpp editor/pictures.cpp)
 target_link_libraries(kiln PRIVATE kiln_games imgui)
 if(EMSCRIPTEN)
   # The page gets its own small file system with everything in it.

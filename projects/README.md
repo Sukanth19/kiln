@@ -4,7 +4,7 @@ A project is a folder in here:
 
 ```
 my-game/
-  project.kiln     name, game and start scene
+  project.kiln     name, game and start scene, sample = yes protects it from deleting
   scenes/*.scene   sorted by name, which is also the order of the levels
   meshes/*.obj
   textures/*.png

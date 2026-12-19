@@ -2,14 +2,20 @@
 #include <stdexcept>
 
 namespace kiln {
+namespace {
+std::vector<Field> grouped(std::string group, std::vector<Field> fields) {
+    for (Field& f : fields) f.group = group;
+    return fields;
+}
+}  // namespace
 
 const std::vector<Field>& Level::moverFields() {
     using T = Field::Type;
-    static const std::vector<Field> fields = {
+    static const std::vector<Field> fields = grouped("moving", {
         {"to", T::Vec3, "", "moves back and forth between its position and this point"},
         {"speed", T::Number, "3", "units per second while moving"},
         {"pause", T::Number, "1.5", "seconds of rest at each end"},
-    };
+    });
     return fields;
 }
 
@@ -30,19 +36,19 @@ const std::vector<Field>& Level::scriptFields() {
 const std::vector<Kind>& Level::basicKinds() {
     using T = Field::Type;
     static const std::vector<Kind> kinds = [] {
-        const std::vector<Field> look = {
+        const std::vector<Field> look = grouped("look", {
             {"color", T::Color, "0.7,0.7,0.75", "surface colour, tints the texture"},
             {"texture", T::Texture, "", "a png from the textures folder"},
             {"roughness", T::Number, "0.7", "0 is shiny, 1 is matte"},
             {"glow", T::Number, "0", "light of its own"},
-        };
-        const std::vector<Field> body = {
+        });
+        const std::vector<Field> body = grouped("physics", {
             {"mass", T::Number, "0", "0 never moves, anything else falls and can be pushed"},
             {"friction", T::Number, "0.6", "grip, for things with mass"},
             {"bounce", T::Number, "0", "0 is dead, 1 loses no speed"},
             {"upright", T::Flag, "", "for things with mass: never rolls or tips over"},
             {"trigger", T::Flag, "", "lets things through, but scripts notice the touch"},
-        };
+        });
         auto join = [](std::vector<Field> a, const std::vector<Field>& b) {
             a.insert(a.end(), b.begin(), b.end());
             return a;
@@ -50,7 +56,7 @@ const std::vector<Kind>& Level::basicKinds() {
         return std::vector<Kind>{
             {"box", "solid box, static unless it has mass",
              join(join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}, rotationField()}, look),
-                            {{"tile", T::Number, "2", "units until the texture repeats", 0.05f}}), body), moverFields())},
+                            {{"tile", T::Number, "2", "units until the texture repeats", 0.05f, "look"}}), body), moverFields())},
             {"sphere", "solid ball, static unless it has mass",
              join(join({{"radius", T::Number, "0.5", "", 0.05f}}, look), body)},
             {"mesh", "a model from the meshes folder, without collision",

@@ -7,6 +7,12 @@
 
 namespace kiln {
 
+/// Rgba bytes, top row first.
+struct Picture {
+    int width, height;
+    std::vector<unsigned char> pixels;
+};
+
 /// The files of one project. Loads each one once and hands out the same handle
 /// afterwards.
 class Assets : public AssetSource {
@@ -21,6 +27,7 @@ public:
     TextureHandle texture(const std::string& name) override;
     /// Loads sounds/<name>.wav.
     std::shared_ptr<const Sound> sound(const std::string& name);
+    static Picture loadPicture(const std::string& file);
 
 private:
     std::string root_;

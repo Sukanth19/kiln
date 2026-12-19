@@ -1,26 +1,29 @@
 # kiln
 
-A small 3D game engine with its own editor, written in C++20. Build a scene, press
-play, and it runs right there in the viewport.
+A small 3D game engine with its own editor, written in C++20. Build a scene,
+write its rules in Lua, press play, and it runs right there in the viewport.
 
 ![the kiln editor](docs/editor.webp)
 
-The math, entity component system, physics, renderer and file formats are written
-from scratch. SDL3 opens the window, OpenGL 3.3 talks to the GPU and
+The math, entity component system, physics, renderer, sound mixer and file formats are
+written from scratch. SDL3 opens the window, OpenGL 3.3 talks to the GPU,
+[Lua](https://www.lua.org) runs the scripts and
 [Dear ImGui](https://github.com/ocornut/imgui) draws the editor's panels.
 
-It comes with two sample projects:
+It comes with three sample projects:
 
-| sandbox | marble |
-|---|---|
-| ![sandbox](docs/sandbox.webp) | ![marble](docs/level2.webp) |
-| No rules, just physics. Fly around and throw balls at things. | A small game with three levels. Collect every gem to open the goal. |
+| coins | sandbox | marble |
+|---|---|---|
+| ![coins](docs/coins.webp) | ![sandbox](docs/sandbox.webp) | ![marble](docs/level2.webp) |
+| Every rule is a Lua script. Get the coins before the hunter gets you. | No rules, just physics. Fly around and throw balls at things. | Rules in C++. Three levels, collect every gem to open the goal. |
 
 ## Features
 
 - **Editor** with a 3D viewport, move and scale arrows, inspector, undo, files and a console
 - **Play in the editor**, with pause and single steps, also with unsaved changes
+- **Lua scripts** for game logic, written in the editor, see [docs/scripting.md](docs/scripting.md)
 - **Projects** made in the editor and stored as plain text
+- **Textures** from PNG files and **sounds** from WAV files
 - **ECS** with sparse set storage and generational entity handles
 - **Physics** with rolling, friction, bouncing, stacking, triggers and moving platforms
 - **Renderer** with sun shadows, up to 8 point lights, instancing, fog, sky and a HUD
@@ -34,7 +37,7 @@ It comes with two sample projects:
 ## Build and run
 
 You need CMake 3.20 or newer, Ninja, a C++20 compiler, SDL3 and the OpenGL
-headers. CMake downloads Dear ImGui, pinned to one commit. It is developed and tested on Arch Linux, where that is:
+headers. CMake downloads Dear ImGui and Lua in fixed versions. It is developed and tested on Arch Linux, where that is:
 
 ```sh
 sudo pacman -S cmake ninja gcc sdl3 libglvnd
@@ -88,7 +91,7 @@ sandbox WASD flies and space throws a ball. R restarts both.
 flowchart TD
     E[editor] --> S[stage<br>runs a game]
     P[player<br>--play] --> S
-    S --> G[game type<br>sandbox, marble, ...]
+    S --> G[game type<br>lua, sandbox, marble]
     G --> L[level<br>entities + physics]
     E -- edits --> F[scene file]
     F --> L
@@ -105,6 +108,19 @@ because both hand it a `Stage`.
 **Adding a game** means implementing `GameType` from `games/game_type.h` and adding
 it to the list in `game_type.cpp`. It lists its entity kinds and their keys, and
 the add menu and inspector are built from that list.
+
+### Scripts
+
+![the script editor](docs/script.webp)
+
+Each entity with a script gets its own table of globals that falls back to the shared
+ones, so ten coins can run the same file without sharing variables. Projects can come
+from anyone, so scripts are kept in a box: no files, no programs, no bytecode, and a
+limit on memory and on the number of instructions per call. A mistake stops only the
+script that made it and shows up in the console with its line.
+
+Lua is compiled as C++ here. Its errors are then real exceptions, which clean up the C++
+functions they pass through.
 
 ### The main loop
 
@@ -185,11 +201,19 @@ are in `engine/renderer_gl.cpp`. A frame has up to five passes:
 1. **Shadow.** The scene's depth as seen from the sun, into a 2048 x 2048 map. The map
    follows the camera in whole texels so shadow edges do not shimmer.
 2. **Scene.** Blinn-Phong lighting with soft shadow edges, the 8 nearest point
-   lights, fog and tone mapping. Objects with the same mesh are drawn with a single
-   instanced call.
+   lights, fog and tone mapping. Objects with the same mesh and texture are drawn
+   with a single instanced call. Boxes repeat their texture in world units, so it does
+   not stretch.
 3. **Sky.** One triangle behind everything, filling the pixels that are still empty.
 4. **Lines.** The grid and outlines of the editor.
 5. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
+
+### Sound
+
+The mixer adds up to 32 sounds together, with volume and pitch for each, and softly
+limits the result so that many loud ones do not crackle. The effects in the samples are
+synthesised by `tools/make_sounds.py`, and the textures are drawn by
+`tools/make_textures.py`.
 
 ### Assets
 
@@ -231,6 +255,8 @@ engine/            the engine, knows nothing about the games or the editor
   level.*            builds entities from a scene, the basic kinds
   scene_file.*       reads and writes scenes
   project.*          project folders
+  script.*           runs lua scripts
+  mixer.*  audio.*   adds sounds together, plays them
   stage.*            runs a game with a fixed time step
   renderer.h         what to draw
   renderer_gl.cpp    how opengl draws it
@@ -241,9 +267,10 @@ editor/
   panels.cpp         project list, scene tree, inspector, files, console
   viewport.cpp       camera, picking, arrows
   player.*           runs a project without the editor
-games/             game_type.h, sandbox/ and marble/
+games/             game_type.h, script/, sandbox/ and marble/
 projects/          the sample projects, and the ones you make
 assets/shaders/
+tools/             make the sample textures and sounds
 tests/             one program, no framework
 ```
 
@@ -253,16 +280,18 @@ tests/             one program, no framework
 ctest --test-dir build --output-on-failure
 ```
 
-They cover the math, ECS, physics, files, projects, input and the editor's undo, compare the broad phase
+They cover the math, ECS, physics, files, scripts, sound, projects, input
+and the editor's undo, compare the broad phase
 with a brute force check, and let the bot finish all marble levels. For memory errors and
 undefined behaviour, make a second build with `-DKILN_SANITIZE=ON`.
 
-## Limits and ideas
+## Limits
 
-- Game logic is C++. Scripting in the editor would be the next big step.
-- One selection at a time, and no parenting or prefabs.
-- Boxes never rotate, only spheres do. Full rotation needs box-box contact manifolds.
-- No textures, sound or gamepad support yet.
-- Everything is drawn, even off screen. Frustum culling would fix that.
+- Boxes never rotate, only spheres do.
+- One selection at a time in the editor.
+- No gamepad support yet.
+- Everything is drawn, even off screen.
 - Very fast objects can pass through thin ones, as there is no continuous collision.
 - Only tested on Linux.
+
+What comes next is in [ROADMAP.md](ROADMAP.md).

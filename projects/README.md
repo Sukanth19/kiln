@@ -24,16 +24,18 @@ are centres.
 
 | kind | keys |
 |---|---|
-| `box` | `size=x,y,z`, the look, body and moving keys |
+| `box` | `size=x,y,z` `rotation=x,y,z`, the look, body and moving keys |
 | `sphere` | `radius`, the look and body keys |
-| `mesh` | `mesh=name` `size=x,y,z`, the look keys. No collision |
+| `mesh` | `mesh=name` `size=x,y,z` `rotation=x,y,z`, the look keys. No collision |
 | `light` | `color=r,g,b` `strength` `radius` |
 | `camera` | `look=x,y,z`, where the view starts |
 | `empty` | nothing to see, a place for a script |
 
 - look: `color=r,g,b` `texture=name` `roughness` `glow`. Boxes also take `tile`, the
   units until the texture repeats
-- body: `mass` (0 never moves) `friction` `bounce` `trigger=1` (lets things through)
+- rotation: degrees. Applied around z first, then x, then y, so y is the heading
+- body: `mass` (0 never moves) `friction` `bounce` `upright=1` (never rolls or tips
+  over) `trigger=1` (lets things through)
 - in lua projects every kind takes `name` and `script`
 - moving: `to=x,y,z` is the other end, `speed` in units per second, `pause` is the
   rest at each end in seconds
@@ -45,9 +47,9 @@ are centres.
 | `player` | exactly one |
 | `goal` | exactly one, opens once every gem is collected |
 | `gem` | |
-| `platform` | `size=x,y,z` `color=r,g,b`, plus the moving keys |
-| `crate` | `size=x,y,z` `mass` |
-| `hazard` | `size=x,y,z`, plus the moving keys |
+| `platform` | `size=x,y,z` `rotation=x,y,z` `color=r,g,b`, plus the moving keys |
+| `crate` | `size=x,y,z` `rotation=x,y,z` `mass` |
+| `hazard` | `size=x,y,z` `rotation=x,y,z`, plus the moving keys |
 | `waypoint` | a step for the bot: `jump=1`, `board=1` or `ride=1` |
 
 `board` waits until the moving platform rests at the waypoint, then rolls on.

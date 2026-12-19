@@ -58,6 +58,24 @@ inline Quat nlerp(Quat a, Quat b, float t) {
                           a.z + (b.z * s - a.z) * t, a.w + (b.w * s - a.w) * t});
 }
 
+inline Quat conjugate(Quat q) { return {-q.x, -q.y, -q.z, q.w}; }
+inline Vec3 rotate(Quat q, Vec3 v) {
+    Vec3 u{q.x, q.y, q.z}, t = cross(u, v) * 2;
+    return v + t * q.w + cross(u, t);
+}
+/// Degrees around x, y and z. Applied in the order z, x, y, so y is the heading.
+inline Quat fromDegrees(Vec3 d) {
+    return Quat::axisAngle({0, 1, 0}, radians(d.y)) * Quat::axisAngle({1, 0, 0}, radians(d.x)) *
+           Quat::axisAngle({0, 0, 1}, radians(d.z));
+}
+inline Vec3 toDegrees(Quat q) {
+    const float k = 180 / kPi, sinX = 2 * (q.w * q.x - q.y * q.z);
+    if (std::fabs(sinX) > 0.99999f)  // straight up or down: y and z turn the same way
+        return {std::copysign(90.0f, sinX), 2 * std::atan2(q.y, q.w) * k, 0};
+    return {std::asin(sinX) * k, std::atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)) * k,
+            std::atan2(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z)) * k};
+}
+
 /// Column-major, so it can be handed to opengl as is. m[column * 4 + row]
 struct Mat4 {
     float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

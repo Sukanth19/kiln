@@ -7,9 +7,9 @@
 - [x] textures
 - [x] sound
 - [x] browser version, to try the engine without installing anything
+- [x] boxes that rotate and tumble, and ramps
 
 ## later
 
 - [ ] prefabs, and grouping objects under a parent
-- [ ] boxes that rotate and tumble
 - [ ] particles and glow effects

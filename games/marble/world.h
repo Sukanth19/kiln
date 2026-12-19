@@ -10,6 +10,7 @@ struct Goal {};
 struct Hazard {};
 struct Crate {
     kiln::Vec3 spawn;
+    kiln::Quat rotation;
 };
 /// A step for the bot. See projects/README.md.
 struct Waypoint {

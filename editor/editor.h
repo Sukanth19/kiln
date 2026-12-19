@@ -34,7 +34,7 @@ public:
     };
 
 private:
-    enum class Tool { Move, Scale };
+    enum class Tool { Move, Rotate, Scale };
 
     /// Everything that belongs to the open project.
     struct Session {
@@ -97,6 +97,7 @@ private:
     int pick(kiln::Vec3 from, kiln::Vec3 direction) const;
     void frameSelection();
     kiln::Vec3 boundsOf(int index) const;
+    kiln::Quat rotationOf(int index) const;
     kiln::Vec3 cameraForward() const;
     kiln::Camera camera() const;
 
@@ -120,6 +121,7 @@ private:
     float yaw_ = 0.5f, pitch_ = -0.5f, flySpeed_ = 10;
     int dragAxis_ = -1;
     float dragStart_ = 0;
+    kiln::Vec3 dragMouse_, dragTangent_;  // rotating: where it began, pixels per radian
     kiln::EntityDesc dragOriginal_;
 
     [[maybe_unused]] bool warned_ = false;

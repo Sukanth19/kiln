@@ -452,10 +452,10 @@ void Renderer::line(Vec3 a, Vec3 b, Vec3 c, float alpha) {
     for (Vec3 p : {a, b}) impl_->lineVertices.push_back({p, c.x, c.y, c.z, alpha});
 }
 
-void Renderer::boxLines(Vec3 center, Vec3 size, Vec3 color, float alpha) {
+void Renderer::boxLines(Vec3 center, Vec3 size, Vec3 color, float alpha, Quat rotation) {
     auto corner = [&](int i) {
-        return center + Vec3{size.x * (i & 1 ? 0.5f : -0.5f), size.y * (i & 2 ? 0.5f : -0.5f),
-                             size.z * (i & 4 ? 0.5f : -0.5f)};
+        return center + rotate(rotation, {size.x * (i & 1 ? 0.5f : -0.5f), size.y * (i & 2 ? 0.5f : -0.5f),
+                                          size.z * (i & 4 ? 0.5f : -0.5f)});
     };
     for (int i = 0; i < 8; ++i)
         for (int bit : {1, 2, 4})

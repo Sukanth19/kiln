@@ -37,6 +37,7 @@ void SandboxScene::throwBall(Stage& stage) {
     level_.registry.add(e, MeshRenderer{stage.assets.mesh("sphere"), {{0.95f, 0.38f, 0.12f}, 0.25f, 0, -1}});
     RigidBody body;
     body.velocity = forward() * 18;
+    body.inverseMass = 0.25f;  // heavy enough to bring a wall down
     body.restitution = 0.3f;
     level_.registry.add(e, body);
     thrown_.push_back(e);

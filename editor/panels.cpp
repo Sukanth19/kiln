@@ -210,7 +210,8 @@ void Editor::shortcuts() {
     if (chord(ImGuiKey_Escape)) doc.select(-1);
     if (chord(ImGuiKey_F)) frameSelection();
     if (chord(ImGuiKey_W)) tool_ = Tool::Move;
-    if (chord(ImGuiKey_E)) tool_ = Tool::Scale;
+    if (chord(ImGuiKey_E)) tool_ = Tool::Rotate;
+    if (chord(ImGuiKey_R)) tool_ = Tool::Scale;
 }
 
 void Editor::dockspace() {
@@ -601,7 +602,7 @@ void Editor::dialogs() {
     if (ImGui::BeginPopupModal("Keys and mouse", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
         const char* const rows[][2] = {{"left click", "select"}, {"drag an arrow", "move or scale"},
                                        {"right drag", "look around"}, {"right drag + WASD QE", "fly"},
-                                       {"middle drag, wheel", "pan, go closer"}, {"W, E", "move tool, scale tool"},
+                                       {"middle drag, wheel", "pan, go closer"}, {"W, E, R", "move, rotate, scale"},
                                        {"F", "focus the selection"}, {"Del, Ctrl+D", "delete, duplicate"},
                                        {"Ctrl+Z, Ctrl+Y", "undo, redo"}, {"Ctrl+S", "save"},
                                        {"F5", "play or stop"}, {"escape", "give the mouse back while playing"}};

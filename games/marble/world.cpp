@@ -17,8 +17,8 @@ const std::vector<Kind>& World::kinds() {
     static const std::vector<Kind> kinds = [] {
         const Field size{"size", T::Vec3, "1,1,1", "width, height, depth"};
         std::vector<Field> platform{{"size", T::Vec3, "4,1,4", "width, height, depth"},
-                                    {"color", T::Color, "0.5,0.56,0.66", ""}};
-        std::vector<Field> hazard{size};
+                                    rotationField(), {"color", T::Color, "0.5,0.56,0.66", ""}};
+        std::vector<Field> hazard{size, rotationField()};
         for (const Field& f : moverFields()) platform.push_back(f), hazard.push_back(f);
         return std::vector<Kind>{
             {"player", "the marble, one per level", {}},
@@ -26,7 +26,7 @@ const std::vector<Kind>& World::kinds() {
             {"gem", "collect all of them", {}},
             {"platform", "something to roll on", platform},
             {"crate", "can be pushed around, returns after a fall",
-             {size, {"mass", T::Number, "0.6", "", 0.05f}}},
+             {size, rotationField(), {"mass", T::Number, "0.6", "", 0.05f}}},
             {"hazard", "touching it sends you back to the start", hazard},
             {"waypoint", "a step for the bot that tests the level",
              {{"jump", T::Flag, "", "jump here"},
@@ -81,7 +81,7 @@ bool World::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
         RigidBody body;
         body.inverseMass = 1 / d.number("mass", 0.6f);
         registry.add(e, body);
-        registry.add(e, Crate{d.position});
+        registry.add(e, Crate{d.position, fromDegrees(d.vec3("rotation", {}))});
     } else if (d.kind == "gem") {
         add("gem", {0.8f, 1, 0.8f}, Collider::sphere(0.6f, true), {{0.15f, 0.85f, 0.75f}, 0.1f, 0.5f, 0});
         registry.add(e, PointLight{{0.15f, 0.9f, 0.8f}, 4});
@@ -115,7 +115,8 @@ void World::respawn() {
     // Crates may be needed to finish, so they come back too.
     registry.each<Transform, RigidBody, Crate>([](Entity, Transform& t, RigidBody& b, Crate& c) {
         t.teleport(c.spawn);
-        b.velocity = {};
+        t.rotation = t.prevRotation = c.rotation;
+        b.velocity = b.angularVelocity = {};
     });
 }
 

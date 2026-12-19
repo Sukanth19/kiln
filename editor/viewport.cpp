@@ -14,6 +14,12 @@ float alongAxis(Vec3 origin, Vec3 axis, Vec3 from, Vec3 direction) {
     return d < 1e-4f ? 0 : (b * dot(direction, w) - dot(axis, w)) / d;
 }
 
+/// Hides the rounding errors of the way through a quaternion.
+Vec3 tidy(Vec3 v) {
+    for (int i = 0; i < 3; ++i) v[i] = std::round(v[i] * 100) / 100;
+    return v;
+}
+
 float toSegment(ImVec2 p, ImVec2 a, ImVec2 b) {
     float x = b.x - a.x, y = b.y - a.y, l = x * x + y * y;
     float t = l > 0 ? std::clamp(((p.x - a.x) * x + (p.y - a.y) * y) / l, 0.0f, 1.0f) : 0;
@@ -34,6 +40,11 @@ Vec3 Editor::boundsOf(int index) const {
     return level.registry.has<MeshRenderer>(e) ? level.registry.get<Transform>(e).scale : Vec3{0.5f, 0.5f, 0.5f};
 }
 
+Quat Editor::rotationOf(int index) const {
+    Level& level = *session_->level;
+    return level.registry.get<Transform>(level.entities[size_t(index)]).rotation;
+}
+
 void Editor::frameSelection() {
     const Session& s = *session_;
     if (!s.level || s.level->entities.empty()) return;
@@ -42,9 +53,15 @@ void Editor::frameSelection() {
     for (int i = 0; i < int(s.level->entities.size()); ++i) {
         if (selected >= 0 && i != selected) continue;
         Vec3 p = s.levelSource[size_t(i)].position, half = boundsOf(i) * 0.5f;
+        const Quat q = rotationOf(i);
+        Vec3 reach;
+        for (Vec3 axis : kAxes) {
+            Vec3 side = rotate(q, {half.x * axis.x, half.y * axis.y, half.z * axis.z});
+            reach += {std::fabs(side.x), std::fabs(side.y), std::fabs(side.z)};
+        }
         for (int k = 0; k < 3; ++k) {
-            low[k] = std::min(low[k], p[k] - half[k]);
-            high[k] = std::max(high[k], p[k] + half[k]);
+            low[k] = std::min(low[k], p[k] - reach[k]);
+            high[k] = std::max(high[k], p[k] + reach[k]);
         }
     }
     float radius = std::max(length(high - low) * 0.5f, 1.5f);
@@ -59,11 +76,13 @@ int Editor::pick(Vec3 from, Vec3 direction) const {
     int best = -1;
     float nearest = 1e30f;
     for (int i = 0; i < int(session_->levelSource.size()); ++i) {
-        Vec3 center = session_->levelSource[size_t(i)].position, half = boundsOf(i) * 0.5f;
+        const Quat back = conjugate(rotationOf(i));  // the ray as the box sees it
+        const Vec3 half = boundsOf(i) * 0.5f, start = rotate(back, from - session_->levelSource[size_t(i)].position);
+        const Vec3 way = rotate(back, direction);
         float enter = 0, leave = 1e30f;
         for (int k = 0; k < 3; ++k) {  // slab test
-            float inverse = 1 / (std::fabs(direction[k]) < 1e-8f ? 1e-8f : direction[k]);
-            float a = (center[k] - half[k] - from[k]) * inverse, b = (center[k] + half[k] - from[k]) * inverse;
+            float inverse = 1 / (std::fabs(way[k]) < 1e-8f ? 1e-8f : way[k]);
+            float a = (-half[k] - start[k]) * inverse, b = (half[k] - start[k]) * inverse;
             enter = std::max(enter, std::min(a, b));
             leave = std::min(leave, std::max(a, b));
         }
@@ -116,6 +135,7 @@ void Editor::drawLevel(int width, int height) {
         const EntityDesc& d = s.levelSource[size_t(i)];
         Entity e = s.level->entities[size_t(i)];
         const bool selected = s.document.selected() == i;
+        const Quat q = rotationOf(i);
         if (!s.level->registry.has<MeshRenderer>(e)) {
             PointLight* light = s.level->registry.tryGet<PointLight>(e);
             Vec3 color = selected ? kSelected : light ? light->color : Vec3{0.95f, 0.9f, 0.5f};
@@ -123,17 +143,17 @@ void Editor::drawLevel(int width, int height) {
             r.boxLines(d.position, {0.3f, 0.3f, 0.3f}, color);
         }
         if (selected) {
-            r.boxLines(d.position, boundsOf(i) * 1.01f + Vec3{0.03f, 0.03f, 0.03f}, kSelected);
+            r.boxLines(d.position, boundsOf(i) * 1.01f + Vec3{0.03f, 0.03f, 0.03f}, kSelected, 1, q);
             if (d.kind == "camera") r.line(d.position, d.vec3("look", {}), kSelected, 0.6f);
         }
         if (d.has("to")) {
             Vec3 to = d.vec3("to", {});
             r.line(d.position, to, selected ? kSelected : Vec3{1, 1, 1}, 0.6f);
-            r.boxLines(to, boundsOf(i), selected ? kSelected : Vec3{1, 1, 1}, 0.5f);
+            r.boxLines(to, boundsOf(i), selected ? kSelected : Vec3{1, 1, 1}, 0.5f, q);
         }
         if (showColliders_)
             if (Collider* c = s.level->registry.tryGet<Collider>(e))
-                r.boxLines(d.position, c->half * 2.02f, c->trigger ? Vec3{1, 0.9f, 0.2f} : Vec3{0.3f, 1, 0.4f});
+                r.boxLines(d.position, c->half * 2.02f, c->trigger ? Vec3{1, 0.9f, 0.2f} : Vec3{0.3f, 1, 0.4f}, 1, q);
     }
     r.endFrame();
 }
@@ -155,19 +175,45 @@ void Editor::gizmo(ImVec2 origin, ImVec2 size, bool hovered) {
 
     const EntityDesc* d = s.document.selection();
     const Field* scaleField = nullptr;
+    bool turns = false;
     if (const Kind* kind = d ? findKind(d->kind) : nullptr)
-        for (const Field& field : kind->fields)
+        for (const Field& field : kind->fields) {
             if (field.key == "size" || field.key == "radius") scaleField = &field;
-    const bool visible = d && dot(d->position - cam.position, f) > 0.2f && (tool_ == Tool::Move || scaleField);
+            if (field.key == "rotation") turns = true;
+        }
+    const bool visible = d && dot(d->position - cam.position, f) > 0.2f &&
+                         (tool_ == Tool::Move || (tool_ == Tool::Rotate ? turns : scaleField != nullptr));
+
+    // A size belongs to the sides of the box, so that tool turns with it.
+    Vec3 axes[3] = {kAxes[0], kAxes[1], kAxes[2]};
+    if (tool_ == Tool::Scale && visible)
+        for (Vec3& axis : axes) axis = rotate(fromDegrees(d->vec3("rotation", {})), axis);
+    auto ring = [&](int axis, float radius, float angle) {
+        return d->position + (kAxes[(axis + 1) % 3] * std::cos(angle) + kAxes[(axis + 2) % 3] * std::sin(angle)) * radius;
+    };
+    constexpr int kSegments = 48;
+    constexpr float kStep = 2 * kPi / float(kSegments);
+    float grabbed = 0;  // angle on the ring under the mouse
 
     int over = -1;
     if (visible) {
         const float reach = length(d->position - cam.position) * 0.16f;
         ImVec2 base = toScreen(d->position);
-        if (hovered && dragAxis_ < 0) {
+        if (hovered && dragAxis_ < 0 && tool_ == Tool::Rotate) {
             float best = 9;
             for (int i = 0; i < 3; ++i)
-                if (float dist = toSegment(mouse, base, toScreen(d->position + kAxes[i] * reach)); dist < best) {
+                for (int k = 0; k < kSegments; ++k) {
+                    const ImVec2 a = toScreen(ring(i, reach, float(k) * kStep)), b = toScreen(ring(i, reach, float(k + 1) * kStep));
+                    if (float dist = toSegment(mouse, a, b); dist < best) {
+                        best = dist;
+                        over = i;
+                        grabbed = (float(k) + 0.5f) * kStep;
+                    }
+                }
+        } else if (hovered && dragAxis_ < 0) {
+            float best = 9;
+            for (int i = 0; i < 3; ++i)
+                if (float dist = toSegment(mouse, base, toScreen(d->position + axes[i] * reach)); dist < best) {
                     best = dist;
                     over = i;
                 }
@@ -177,7 +223,13 @@ void Editor::gizmo(ImVec2 origin, ImVec2 size, bool hovered) {
         for (int i = 0; i < 3; ++i) {
             const ImU32 colors[3] = {IM_COL32(235, 80, 75, 255), IM_COL32(115, 210, 90, 255), IM_COL32(80, 145, 250, 255)};
             ImU32 color = i == over || i == dragAxis_ ? IM_COL32(255, 225, 120, 255) : colors[i];
-            ImVec2 tip = toScreen(d->position + kAxes[i] * reach);
+            if (tool_ == Tool::Rotate) {
+                ImVec2 points[kSegments];
+                for (int k = 0; k < kSegments; ++k) points[k] = toScreen(ring(i, reach, float(k) * kStep));
+                draw->AddPolyline(points, kSegments, color, 3.0f, ImDrawFlags_Closed);
+                continue;
+            }
+            ImVec2 tip = toScreen(d->position + axes[i] * reach);
             draw->AddLine(base, tip, color, 3);
             if (tool_ == Tool::Scale) {
                 draw->AddRectFilled({tip.x - 6, tip.y - 6}, {tip.x + 6, tip.y + 6}, color);
@@ -195,7 +247,15 @@ void Editor::gizmo(ImVec2 origin, ImVec2 size, bool hovered) {
         if (over >= 0) {
             dragAxis_ = over;
             dragOriginal_ = *d;
-            dragStart_ = alongAxis(d->position, kAxes[over], cam.position, ray);
+            if (tool_ == Tool::Rotate) {
+                // Pulling along the ring turns it, also when it is seen from the side.
+                const float radius = length(d->position - cam.position) * 0.16f;
+                const ImVec2 a = toScreen(ring(over, radius, grabbed - 0.05f)), b = toScreen(ring(over, radius, grabbed + 0.05f));
+                dragMouse_ = {mouse.x, mouse.y, 0};
+                dragTangent_ = Vec3{b.x - a.x, b.y - a.y, 0} * 10;
+            } else {
+                dragStart_ = alongAxis(d->position, axes[over], cam.position, ray);
+            }
             s.document.beginEdit();
         } else {
             s.document.select(pick(cam.position, ray));
@@ -210,10 +270,17 @@ void Editor::gizmo(ImVec2 origin, ImVec2 size, bool hovered) {
         return;
     }
     const int k = dragAxis_;
-    const float moved = alongAxis(dragOriginal_.position, kAxes[k], cam.position, ray) - dragStart_;
-    auto snapped = [&](float v) { return snap_ && !ImGui::GetIO().KeyCtrl ? std::round(v * 2) / 2 : v; };
+    const bool snapping = snap_ && !ImGui::GetIO().KeyCtrl;
+    const float moved = alongAxis(dragOriginal_.position, axes[k], cam.position, ray) - dragStart_;
+    auto snapped = [&](float v) { return snapping ? std::round(v * 2) / 2 : v; };
     EntityDesc next = dragOriginal_;
-    if (tool_ == Tool::Move) {
+    if (tool_ == Tool::Rotate) {
+        const float pull = std::max(dot(dragTangent_, dragTangent_), 25.0f);
+        float degrees = dot(Vec3{mouse.x, mouse.y, 0} - dragMouse_, dragTangent_) / pull * 180 / kPi;
+        if (snapping) degrees = std::round(degrees / 15) * 15;
+        const Quat turned = Quat::axisAngle(kAxes[k], radians(degrees)) * fromDegrees(dragOriginal_.vec3("rotation", {}));
+        if (degrees != 0) next.set("rotation", formatVec3(tidy(toDegrees(turned))));
+    } else if (tool_ == Tool::Move) {
         // In steps from where it was, so things off the grid stay aligned.
         float by = snapped(moved);
         next.position[k] += by;
@@ -273,11 +340,14 @@ void Editor::toolbar() {
     if (toggle("Move", tool_ == Tool::Move)) tool_ = Tool::Move;
     ImGui::SetItemTooltip("W");
     ImGui::SameLine();
-    if (toggle("Scale", tool_ == Tool::Scale)) tool_ = Tool::Scale;
+    if (toggle("Rotate", tool_ == Tool::Rotate)) tool_ = Tool::Rotate;
     ImGui::SetItemTooltip("E");
+    ImGui::SameLine();
+    if (toggle("Scale", tool_ == Tool::Scale)) tool_ = Tool::Scale;
+    ImGui::SetItemTooltip("R");
     ImGui::SameLine(0, 24);
     ImGui::Checkbox("Snap", &snap_);
-    ImGui::SetItemTooltip("steps of half a unit, hold ctrl to turn it off for a moment");
+    ImGui::SetItemTooltip("steps of half a unit or 15 degrees, hold ctrl to turn it off for a moment");
     ImGui::SameLine();
     ImGui::Checkbox("Colliders", &showColliders_);
 }

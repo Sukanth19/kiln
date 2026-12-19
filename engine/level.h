@@ -66,6 +66,7 @@ public:
     static const std::vector<Kind>& basicKinds();
     static bool takesTexture(const std::string& kind);
     static const std::vector<Field>& moverFields();
+    static const Field& rotationField();
     /// `name` and `script`, for entities of a game that runs scripts.
     static const std::vector<Field>& scriptFields();
 

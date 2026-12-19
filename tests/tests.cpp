@@ -153,6 +153,107 @@ static void testPhysics() {
     }
 }
 
+static float tilt(Registry& r, Entity e) {  // degrees between its own up and the real one, 0 to 90
+    const Quat q = r.get<Transform>(e).rotation;
+    float best = 0;
+    for (Vec3 axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) best = std::max(best, std::fabs(rotate(q, axis).y));
+    return std::acos(std::min(best, 1.0f)) * 180 / kPi;
+}
+
+static void testRotation() {
+    constexpr float dt = 1.0f / 120;
+    for (Vec3 d : {Vec3{0, 0, 0}, {10, 20, 30}, {-80, 170, -100}, {90, 35, 0}, {-90, 40, 0}, {15, -120, 89}}) {
+        const Quat q = fromDegrees(d), back = fromDegrees(toDegrees(q));
+        for (Vec3 v : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+            CHECK(near(rotate(q, v), rotate(back, v), 2e-3f));
+            CHECK(near(rotate(q, v), transformPoint(compose({}, q, {1, 1, 1}), v), 1e-5f));
+            CHECK(near(rotate(conjugate(q), rotate(q, v)), v, 1e-5f));
+        }
+    }
+    {   // shapes: known overlaps, the same from both sides
+        const Transform floor = Transform::at({0, -1, 0});
+        Transform box = Transform::at({0, 0.49f, 0});
+        Manifold m, n;
+        CHECK(Physics::collide(floor, Collider::box({20, 2, 20}), box, Collider::box({1, 1, 1}), m));
+        CHECK(m.count == 4 && near(m.normal, {0, 1, 0}) && near(m.points[0].depth, 0.01f));
+        CHECK(Physics::collide(box, Collider::box({1, 1, 1}), floor, Collider::box({20, 2, 20}), n));
+        CHECK(n.count == 4 && near(n.normal, {0, -1, 0}));
+        box.rotation = fromDegrees({0, 0, 45});  // stands on an edge, half a diagonal high
+        box.position.y = 0.70f;
+        CHECK(Physics::collide(floor, Collider::box({20, 2, 20}), box, Collider::box({1, 1, 1}), m) && m.count == 2);
+        CHECK(near(m.points[0].depth, 0.0071f, 1e-3f));
+        box.position.y = 0.72f;
+        CHECK(!Physics::collide(floor, Collider::box({20, 2, 20}), box, Collider::box({1, 1, 1}), m));
+        // Two beams that cross with their edges.
+        Transform low = Transform::at({}), high = Transform::at({0.3f, 1.40f, -0.2f});
+        low.rotation = fromDegrees({45, 0, 0});
+        high.rotation = fromDegrees({0, 90, 0}) * fromDegrees({45, 0, 0});
+        CHECK(Physics::collide(low, Collider::box({6, 1, 1}), high, Collider::box({6, 1, 1}), m));
+        CHECK(m.count == 1 && near(m.normal, {0, 1, 0}) && near(m.points[0].position, {0.3f, 0.7f, 0}, 0.02f));
+        CHECK(near(m.points[0].depth, 0.0142f, 1e-3f));
+        // A ball on a slope.
+        Transform slope = Transform::at({});
+        slope.rotation = fromDegrees({0, 0, 30});
+        const Vec3 up = rotate(slope.rotation, {0, 1, 0});
+        CHECK(Physics::collide(slope, Collider::box({10, 1, 4}), Transform::at(up * 0.95f), Collider::sphere(0.5f), m));
+        CHECK(near(m.normal, up) && near(m.points[0].depth, 0.05f));
+    }
+    {   // a box slides down a steep slope, and stays on a flat enough one
+        for (float degrees : {20.0f, 40.0f}) {
+            Registry r;
+            Physics physics;
+            Entity slope = addBody(r, {}, Collider::box({60, 1, 10}), false);
+            Entity box = addBody(r, {}, Collider::box({1, 1, 1}), true);
+            r.get<RigidBody>(box).friction = 0.36f;  // 0.6 with the slope, which holds up to 31 degrees
+            for (Entity e : {slope, box}) r.get<Transform>(e).rotation = fromDegrees({0, 0, degrees});
+            const Vec3 start = rotate(r.get<Transform>(slope).rotation, {0, 1, 0});
+            r.get<Transform>(box).position = start;
+            for (int i = 0; i < 120; ++i) physics.step(r, dt);
+            const float moved = length(r.get<Transform>(box).position - start);
+            const float a = radians(degrees), expected = 0.5f * 20 * (std::sin(a) - 0.6f * std::cos(a));
+            if (degrees < 31) CHECK(moved < 0.02f);
+            else CHECK(near(moved, expected, 0.1f));
+        }
+    }
+    {   // dropped on a corner, a box ends up flat on a side
+        Registry r;
+        Physics physics;
+        addBody(r, {0, -0.5f, 0}, Collider::box({40, 1, 40}), false);
+        std::vector<Entity> boxes;
+        for (int i = 0; i < 12; ++i) {
+            boxes.push_back(addBody(r, {float(i % 4) * 4 - 6, 3, float(i / 4) * 4 - 4}, Collider::box({1, 1, 1}), true));
+            r.get<Transform>(boxes.back()).rotation = fromDegrees({17.0f * float(i), 31.0f * float(i), 23.0f * float(i)});
+        }
+        for (int i = 0; i < 960; ++i) physics.step(r, dt);
+        for (Entity e : boxes) {
+            CHECK(tilt(r, e) < 0.5f && near(r.get<Transform>(e).position.y, 0.5f, 0.02f));
+            CHECK(length(r.get<RigidBody>(e).velocity) < 0.02f && length(r.get<RigidBody>(e).angularVelocity) < 0.05f);
+        }
+    }
+    {   // pushed at the top it tips over, unless it is upright
+        for (bool upright : {false, true}) {
+            Registry r;
+            Physics physics;
+            addBody(r, {0, -0.5f, 0}, Collider::box({40, 1, 40}), false);
+            Entity post = addBody(r, {0, 1.5f, 0}, Collider::box({0.6f, 3, 0.6f}), true);
+            r.get<RigidBody>(post).upright = upright;
+            Entity ball = addBody(r, {-3, 2.6f, 0}, Collider::sphere(0.4f), true);
+            r.get<RigidBody>(ball).velocity = {14, 0, 0};
+            for (int i = 0; i < 480; ++i) physics.step(r, dt);
+            CHECK(near(r.get<Transform>(post).position.y, upright ? 1.5f : 0.3f, 0.02f));
+        }
+    }
+    {   // a spin in the air stays what it was
+        Registry r;
+        Physics physics;
+        physics.gravity = {};
+        Entity box = addBody(r, {}, Collider::box({1, 1, 1}), true);
+        r.get<RigidBody>(box).angularVelocity = {0, kPi, 0};
+        for (int i = 0; i < 60; ++i) physics.step(r, dt);
+        CHECK(near(rotate(r.get<Transform>(box).rotation, {1, 0, 0}), {0, 0, -1}, 0.01f));
+    }
+}
+
 static void testFiles() {
     std::istringstream good("# comment\n\nbox 1 2 3 size=4,5,6 speed=1.5 # more\n");
     auto scene = parseScene(good);
@@ -365,6 +466,20 @@ static void testScripts() {
         CHECK(run.printed.at(0) == "floor  true" && run.printed.at(2) == "false  nil");
         CHECK(run.level.registry.count() == 2);
     }
+    {   // turning and spinning, rotation in scenes and in spawn
+        ScriptRun run("box 0 0 0 size=1,1,1 rotation=0,0,90 to=0,9,0 speed=0.001 script=a\nbox 5 0 0 script=b\n",
+                      {{"a", "function start() self:spin(0, 90, 0) spawn('box', 9, 0, 0, {rotation={0,45,0}}) end"},
+                       {"b", "function start() self:turn(30, 0, 0) end"}});
+        Registry& r = run.level.registry;
+        const Entity a = run.level.entities[0], b = run.level.entities[1];
+        CHECK(near(rotate(r.get<Transform>(a).rotation, {1, 0, 0}), {0, 1, 0}));
+        run.step(120);
+        CHECK(run.errors.empty() && near(rotate(r.get<Transform>(a).rotation, {0, 0, 1}), {1, 0, 0}, 0.03f));
+        CHECK(near(toDegrees(r.get<Transform>(b).rotation), {30, 0, 0}, 0.01f));
+        int diagonal = 0;
+        r.each<Transform>([&](Entity, Transform& t) { diagonal += near(toDegrees(t.rotation), {0, 45, 0}, 0.01f); });
+        CHECK(diagonal == 1);
+    }
     {   // input, text, scene changes
         ScriptRun run("empty 0 0 0 script=a\n",
                       {{"a", "function update() if key('w') then scene('two') end end function draw() text(0,0,1,'hi') end"}});
@@ -385,6 +500,8 @@ static void testScripts() {
         {"function update() self.x = 0/0 end", "finite"},
         {"function update() text(0, 0, 1, 'x') end", "inside draw"},
         {"function update() self:push(1, 0, 0) end", "mass"},
+        {"function update() self:spin(1, 0, 0) end", "spin"},
+        {"function update() self:turn(0/0, 0, 0) end", "finite"},
         {"function update() spawn('nonsense', 0, 0, 0) end", "unknown kind"},
         {"function update() spawn('empty', 0, 0, 0, {script='a'}) end", "too many"},
         {"function update() self:destroy() print(self.x) end", "does not exist"},
@@ -459,6 +576,53 @@ static void testSound() {
     CHECK(files > 5 && !errorOf([] { Audio::loadWav("/nothing.wav"); }).empty());
 }
 
+static void testSandbox() {
+    // The wall and the tower of the sample stand still until something hits them.
+    const auto scene = loadScene(KILN_PROJECTS_DIR "/sandbox/scenes/blocks.scene");
+    Level level;
+    level.populate(scene, noFiles);
+    Registry& r = level.registry;
+    std::vector<Entity> boxes;
+    std::vector<Vec3> start;
+    for (size_t i = 0; i < scene.size(); ++i)
+        if (scene[i].kind == "box" && scene[i].has("mass") && scene[i].position.z < 0) {
+            boxes.push_back(level.entities[i]);
+            start.push_back(scene[i].position);
+        }
+    auto run = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            level.moveMovers(1.0f / 120);
+            level.physics.step(r, 1.0f / 120);
+        }
+    };
+    run(3600);
+    float worst = 0;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        worst = std::max(worst, length(r.get<Transform>(boxes[i]).position - start[i]));
+        CHECK(tilt(r, boxes[i]) < 0.5f);
+    }
+    std::printf("sandbox: %zu boxes, moved %.3f at most in 30 s\n", boxes.size(), double(worst));
+    CHECK(boxes.size() > 30 && worst < 0.03f);
+
+    // Three heavy balls bring the wall down, the fourth one takes the tower.
+    for (float x : {-2.0f, 0.0f, 2.0f, 5.5f}) {
+        Entity ball = addBody(r, {x, 2.5f, 6}, Collider::sphere(0.35f), true);
+        r.get<RigidBody>(ball).velocity = {0, x > 5 ? 4.0f : 2.0f, -18};
+        r.get<RigidBody>(ball).inverseMass = 0.25f;
+    }
+    run(1800);
+    int fell = 0, turned = 0;
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        const Transform& t = r.get<Transform>(boxes[i]);
+        fell += start[i].y - t.position.y > 0.4f;
+        turned += rotate(t.rotation, {0, 1, 0}).y < 0.7f;
+        CHECK(t.position.y > 0.2f || t.position.y < -3);  // none is stuck in the floor
+        if (t.position.y > 0) CHECK(length(r.get<RigidBody>(boxes[i]).velocity) < 0.05f);
+    }
+    std::printf("sandbox: after four balls %d boxes fell, %d of them on another side\n", fell, turned);
+    CHECK(fell >= 20 && turned >= 10);
+}
+
 static void testLevels() {
     for (int level = 1; level <= 3; ++level) {
         auto scene = loadScene(KILN_PROJECTS_DIR "/marble/scenes/level" + std::to_string(level) + ".scene");
@@ -482,6 +646,7 @@ int main() {
     testMath();
     testEcs();
     testPhysics();
+    testRotation();
     testFiles();
     testInput();
     testRoundTrip();
@@ -494,6 +659,7 @@ int main() {
     testDocument(folder.string());
     testProjects(folder.string());
     std::filesystem::remove_all(folder);
+    testSandbox();
     testLevels();
     std::puts(failures ? "FAILED" : "all tests passed");
     return failures != 0;

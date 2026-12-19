@@ -13,6 +13,11 @@ const std::vector<Field>& Level::moverFields() {
     return fields;
 }
 
+const Field& Level::rotationField() {
+    static const Field field{"rotation", Field::Type::Vec3, "0,0,0", "degrees around x, y and z", -1e6f};
+    return field;
+}
+
 const std::vector<Field>& Level::scriptFields() {
     using T = Field::Type;
     static const std::vector<Field> fields = {
@@ -35,6 +40,7 @@ const std::vector<Kind>& Level::basicKinds() {
             {"mass", T::Number, "0", "0 never moves, anything else falls and can be pushed"},
             {"friction", T::Number, "0.6", "grip, for things with mass"},
             {"bounce", T::Number, "0", "0 is dead, 1 loses no speed"},
+            {"upright", T::Flag, "", "for things with mass: never rolls or tips over"},
             {"trigger", T::Flag, "", "lets things through, but scripts notice the touch"},
         };
         auto join = [](std::vector<Field> a, const std::vector<Field>& b) {
@@ -43,12 +49,12 @@ const std::vector<Kind>& Level::basicKinds() {
         };
         return std::vector<Kind>{
             {"box", "solid box, static unless it has mass",
-             join(join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}}, look),
+             join(join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}, rotationField()}, look),
                             {{"tile", T::Number, "2", "units until the texture repeats", 0.05f}}), body), moverFields())},
             {"sphere", "solid ball, static unless it has mass",
              join(join({{"radius", T::Number, "0.5", "", 0.05f}}, look), body)},
             {"mesh", "a model from the meshes folder, without collision",
-             join({{"mesh", T::Mesh, "cube", "file name without .obj"}, {"size", T::Vec3, "1,1,1", "scale"}}, look)},
+             join({{"mesh", T::Mesh, "cube", "file name without .obj"}, {"size", T::Vec3, "1,1,1", "scale"}, rotationField()}, look)},
             {"light", "point light",
              {{"color", T::Color, "1,0.9,0.7", ""},
               {"strength", T::Number, "1", "multiplies the colour"},
@@ -69,7 +75,9 @@ void Level::populate(const std::vector<EntityDesc>& scene, AssetSource& assets) 
 
 Entity Level::add(const EntityDesc& d, AssetSource& assets) {
     Entity e = registry.create();
+    Quat rotation;
     try {
+        rotation = fromDegrees(d.vec3("rotation", {}));
         if (!spawn(e, d, assets))
             throw std::runtime_error("line " + std::to_string(d.line) + ": unknown kind '" + d.kind + "'");
     } catch (...) {
@@ -77,6 +85,8 @@ Entity Level::add(const EntityDesc& d, AssetSource& assets) {
         throw;
     }
     if (!registry.has<Transform>(e)) registry.add(e, Transform::at(d.position));
+    Transform& t = registry.get<Transform>(e);
+    t.rotation = t.prevRotation = rotation;
     const std::string *name = d.find("name"), *script = d.find("script");
     registry.add(e, Tag{d.kind, name ? *name : "", script ? *script : ""});
     return e;
@@ -105,6 +115,7 @@ bool Level::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
         body.inverseMass = 1 / mass;
         body.friction = d.number("friction", 0.6f);
         body.restitution = d.number("bounce", 0);
+        body.upright = d.has("upright");
         registry.add(e, body);
     };
 

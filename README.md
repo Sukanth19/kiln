@@ -27,7 +27,7 @@ It comes with three sample projects:
 - **Projects** made in the editor and stored as plain text
 - **Textures** from PNG files and **sounds** from WAV files
 - **ECS** with sparse set storage and generational entity handles
-- **Physics** with rolling, friction, bouncing, stacking, triggers and moving platforms
+- **Physics** with rolling, tumbling, ramps, friction, bouncing, stacking, triggers and moving platforms
 - **Renderer** with sun shadows, up to 8 point lights, instancing, fog, sky and a HUD
 - **Fixed 120 Hz simulation** with interpolated rendering, so it behaves the same at any frame rate
 - **Scenes** for menus and levels, and levels stored as plain text files
@@ -183,9 +183,13 @@ Every step in `engine/physics.cpp` does this:
 2. **Broad phase.** Bodies are sorted by their left edge (sweep and prune), so each
    one is only compared with those that overlap it on the x axis, not with all.
 3. **Narrow phase.** Sphere-sphere, sphere-box and box-box tests give a contact
-   normal and a depth. Triggers, like gems, stop here and only report the touch.
+   normal and up to four points. Two turned boxes overlap only if their shadows do on
+   all of 15 directions (separating axis theorem). One face is then cut to the outline
+   of the other, which gives the corners a box stands on. Triggers, like gems, stop here
+   and only report the touch.
 4. **Solver.** Ten rounds of impulses push the bodies apart. The *total* impulse of
-   each contact is clamped, not each round, which is what lets stacks settle.
+   each contact is clamped, not each round, and the next step starts from the impulses
+   of this one, which is what lets stacks stand still.
    Friction is limited by how hard the surfaces press together (Coulomb).
 5. **Positions** are moved, and a part of any overlap that is left gets corrected.
 
@@ -307,7 +311,6 @@ undefined behaviour, make a second build with `-DKILN_SANITIZE=ON`.
 
 ## Limits
 
-- Boxes never rotate, only spheres do.
 - One selection at a time in the editor.
 - No gamepad support yet.
 - Everything is drawn, even off screen.

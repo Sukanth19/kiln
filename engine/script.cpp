@@ -165,6 +165,26 @@ struct ScriptHost::Impl {
         return 0;
     }
 
+    /// turn(x, y, z): faces this way, in degrees like the rotation in a scene.
+    static int entityTurn(lua_State* state) {
+        Entity e = liveEntity(state, 1);
+        const Vec3 degrees{number(state, 2), number(state, 3), number(state, 4)};
+        if (!std::isfinite(length(degrees))) return luaL_error(state, "a rotation needs finite numbers");
+        of(state).level.registry.get<Transform>(e).rotation = fromDegrees(degrees);
+        return 0;
+    }
+
+    /// spin(x, y, z): keeps turning, in degrees per second.
+    static int entitySpin(lua_State* state) {
+        Entity e = liveEntity(state, 1);
+        const Vec3 speed = Vec3{number(state, 2), number(state, 3), number(state, 4)} * (kPi / 180);
+        if (!std::isfinite(length(speed))) return luaL_error(state, "a spin needs finite numbers");
+        RigidBody* body = of(state).level.registry.tryGet<RigidBody>(e);
+        if (!body) return luaL_error(state, "only things with mass or a 'to' can spin");
+        body->angularVelocity = speed;
+        return 0;
+    }
+
     bool grounded(Entity e) const {
         for (const Contact& c : level.physics.contacts()) {
             if (c.trigger) continue;
@@ -337,7 +357,8 @@ struct ScriptHost::Impl {
         luaL_newmetatable(state, kEntityType);
         const luaL_Reg methods[] = {{"__index", entityIndex}, {"__newindex", entityNewIndex}, {"__eq", entityEquals},
                                     {"destroy", entityDestroy}, {"push", entityPush}, {"color", entityColor},
-                                    {"teleport", entityTeleport}, {nullptr, nullptr}};
+                                    {"teleport", entityTeleport}, {"turn", entityTurn}, {"spin", entitySpin},
+                                    {nullptr, nullptr}};
         luaL_setfuncs(state, methods, 0);
         lua_pushliteral(state, "entity");
         lua_setfield(state, -2, "__metatable");  // hides it from getmetatable

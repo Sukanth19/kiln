@@ -39,8 +39,7 @@ struct PointLight {
     float radius = 6.0f;
 };
 
-/// Spheres rotate properly. Boxes are always axis aligned; the rotation of
-/// their transform is ignored.
+/// Centred on the transform and turned with it, but not scaled by it.
 struct Collider {
     enum class Shape { Sphere, Box } shape = Shape::Box;
     Vec3 half{0.5f, 0.5f, 0.5f};  // box half extents
@@ -59,6 +58,7 @@ struct RigidBody {
     float inverseMass = 1.0f;
     float friction = 0.6f;
     float restitution = 0.0f;
+    bool upright = false;  // collisions never turn it
 };
 
 }  // namespace kiln

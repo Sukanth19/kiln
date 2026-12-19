@@ -30,6 +30,8 @@ Every entity runs its own copy of the script, so its variables are private. The 
 | `self:color(r, g, b)` | 0 to 1 |
 | `self:push(x, y, z)` | an impulse: heavy things react less |
 | `self:teleport(x, y, z)` | moves it there and stops it |
+| `self:turn(x, y, z)` | faces this way, in degrees like `rotation` in a scene |
+| `self:spin(x, y, z)` | keeps turning, in degrees per second. Needs mass or a `to` |
 | `self:destroy()` | |
 
 ## everything else

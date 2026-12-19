@@ -1,0 +1,35 @@
+name: browser version
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: get emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git build-tools/emsdk
+          build-tools/emsdk/emsdk install 6.0.13
+          build-tools/emsdk/emsdk activate 6.0.13
+          sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: build
+        run: |
+          source build-tools/emsdk/emsdk_env.sh
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-web
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build-web/site
+      - id: deploy
+        uses: actions/deploy-pages@v5

@@ -10,6 +10,8 @@ written from scratch. SDL3 opens the window, OpenGL 3.3 talks to the GPU,
 [Lua](https://www.lua.org) runs the scripts and
 [Dear ImGui](https://github.com/ocornut/imgui) draws the editor's panels.
 
+**[Try it in the browser](https://sukanth19.github.io/kiln/)**, with a keyboard and a mouse.
+
 It comes with three sample projects:
 
 | coins | sandbox | marble |
@@ -208,6 +210,23 @@ are in `engine/renderer_gl.cpp`. A frame has up to five passes:
 4. **Lines.** The grid and outlines of the editor.
 5. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
 
+### The browser version
+
+The same code compiled to WebAssembly with Emscripten. WebGL 2 is close to OpenGL 3.3, so
+the shaders are the same files with another first line. The browser calls each frame
+itself, and the samples are packed into the page. Add `?project=coins` to the address to
+open a project, and `&play` to run it.
+
+```sh
+git clone --depth 1 https://github.com/emscripten-core/emsdk.git build-tools/emsdk
+build-tools/emsdk/emsdk install 6.0.13
+build-tools/emsdk/emsdk activate 6.0.13
+source build-tools/emsdk/emsdk_env.sh
+emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-web
+python3 -m http.server -d build-web/site
+```
+
 ### Sound
 
 The mixer adds up to 32 sounds together, with volume and pitch for each, and softly
@@ -248,7 +267,7 @@ bot also plays behind the title screen.
 
 ```
 engine/            the engine, knows nothing about the games or the editor
-  math.h             vectors, quaternions, matrices
+  vec_math.h         vectors, quaternions, matrices
   ecs.h              entities and components
   components.h       transform, collider, rigid body, material, light
   physics.*          collision and solver
@@ -270,6 +289,7 @@ editor/
 games/             game_type.h, script/, sandbox/ and marble/
 projects/          the sample projects, and the ones you make
 assets/shaders/
+web/shell.html     the page around the browser version
 tools/             make the sample textures and sounds
 tests/             one program, no framework
 ```
@@ -292,6 +312,7 @@ undefined behaviour, make a second build with `-DKILN_SANITIZE=ON`.
 - No gamepad support yet.
 - Everything is drawn, even off screen.
 - Very fast objects can pass through thin ones, as there is no continuous collision.
-- Only tested on Linux.
+- Only tested on Linux, and in Chromium for the browser version.
+- The browser version keeps nothing: what you make there is gone when the tab closes.
 
 What comes next is in [ROADMAP.md](ROADMAP.md).

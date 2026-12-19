@@ -6,10 +6,7 @@
 - [x] lua scripting
 - [x] textures
 - [x] sound
-
-## next
-
-- [ ] browser version, to try the engine without installing anything
+- [x] browser version, to try the engine without installing anything
 
 ## later
 

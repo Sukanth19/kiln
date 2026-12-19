@@ -19,6 +19,8 @@ public:
     /// The window wants to close. Return false to stay open, for example to
     /// ask about unsaved work first.
     virtual bool mayClose(App&) { return true; }
+    /// A browser took the captured mouse back, which it does on escape.
+    virtual void mouseLost(App&) {}
 };
 
 struct AppConfig {
@@ -39,6 +41,8 @@ public:
     App(const App&) = delete;
     App& operator=(const App&) = delete;
 
+    /// In a browser this returns at once and the page keeps calling frames, so
+    /// the app and the client have to stay alive after it.
     void run(Client& client);
     void quit() { running_ = false; }
     void captureMouse(bool on);
@@ -53,6 +57,7 @@ public:
     float fps() const { return fps_; }
 
 private:
+    void step(Client& client);
     void saveFrame();
 
     AppConfig config_;
@@ -60,7 +65,11 @@ private:
     SDL_GLContext gl_ = nullptr;
     std::unique_ptr<Renderer> renderer_;
     std::unique_ptr<Audio> audio_;
-    bool running_ = true, mouseCaptured_ = false;
+    Client* client_ = nullptr;
+    Uint64 last_ = 0;
+    int frame_ = 0;
+    float sinceReload_ = 0;
+    bool running_ = true, mouseCaptured_ = false, mouseLocked_ = false;
     int width_ = 0, height_ = 0;
     float fps_ = 0;
 };

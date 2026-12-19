@@ -44,6 +44,9 @@ void Editor::hub() {
     heading("kiln", 3.2f);
     ImGui::PopStyleColor();
     ImGui::TextDisabled("a small 3d game engine. pick a project or start a new one.");
+#ifdef __EMSCRIPTEN__
+    ImGui::TextDisabled("this is the browser version: what you make here is gone when you close the tab.");
+#endif
     ImGui::Dummy({0, em});
 
     ImGui::BeginChild("projects", {width * 0.60f, 0});
@@ -60,7 +63,7 @@ void Editor::hub() {
         ImGui::BeginDisabled(!type);
         bool open = accentButton("Open in editor");
         ImGui::SameLine();
-        bool run = ImGui::Button("Play");
+        bool start = ImGui::Button("Play");
         ImGui::EndDisabled();
         ImGui::EndChild();
         ImGui::PopID();
@@ -68,8 +71,8 @@ void Editor::hub() {
             openProject(Project(p));
             break;
         }
-        if (run) {
-            attempt([&] { player_ = std::make_unique<Player>(app_, p, "", false); });
+        if (start) {
+            run(Project(p));
             break;
         }
     }
@@ -142,7 +145,9 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Save", "Ctrl+S", false, unsaved())) save();
         ImGui::Separator();
         if (ImGui::MenuItem("Back to projects")) close = true;
+#ifndef __EMSCRIPTEN__
         if (ImGui::MenuItem("Quit")) guarded([this] { app_.quit(); });
+#endif
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {

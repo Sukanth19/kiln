@@ -1,4 +1,3 @@
-#version 330 core
 uniform vec3 uForward, uRight, uUp;
 out vec3 vDirection;
 // One triangle that covers the screen, just in front of the far plane.

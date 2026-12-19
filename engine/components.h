@@ -1,5 +1,5 @@
 #pragma once
-#include "math.h"
+#include "vec_math.h"
 #include <cstdint>
 
 namespace kiln {

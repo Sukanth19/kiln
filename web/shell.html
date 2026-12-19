@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kiln</title>
+<meta name="description" content="A small 3D game engine with its own editor, running in the browser.">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0f0e0e; color: #e6e3de; font: 16px/1.5 system-ui, sans-serif; }
+  canvas { display: block; outline: none; }
+  #status { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; background: #0f0e0e; }
+  #status[hidden] { display: none; }
+  h1 { margin: 0; color: #ff8538; font-size: 48px; line-height: 1; }
+  p { margin: 0; max-width: 34em; }
+  progress { width: min(280px, 70vw); justify-self: center; accent-color: #ff8538; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" aria-label="kiln editor"></canvas>
+<div id="status" role="status">
+  <h1>kiln</h1>
+  <p id="message">loading</p>
+  <progress id="progress" max="1" value="0"></progress>
+</div>
+<script>
+  const byId = id => document.getElementById(id)
+  function fail(text) {
+    byId('status').hidden = false
+    byId('progress').hidden = true
+    byId('message').textContent = text
+  }
+
+  // ?project=coins opens it in the editor, &play runs it
+  const query = new URLSearchParams(location.search)
+  const project = query.get('project') || ''
+  const args = /^[A-Za-z0-9_-]+$/.test(project) ? [project] : []
+  if (args.length && query.has('play')) args.push('--play')
+
+  var Module = {
+    canvas: byId('canvas'),
+    arguments: args,
+    setStatus(text) {
+      const part = /\((\d+)\/(\d+)\)/.exec(text)
+      if (part) byId('progress').value = part[1] / part[2]
+    },
+    onRuntimeInitialized() { byId('status').hidden = true },
+    printErr(text) {
+      console.warn(text)
+      if (text.startsWith('error: ')) fail(text.slice(7))
+    },
+    onAbort(reason) { fail('kiln stopped working: ' + reason + '. reload the page to start again.') },
+  }
+
+  // Keys that the editor uses and the browser would take.
+  addEventListener('keydown', e => {
+    const combo = (e.ctrlKey || e.metaKey) && ['s', 'd', 'z', 'y'].includes(e.key.toLowerCase())
+    if (combo || ['F1', 'F3', 'F5', 'Tab'].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault()
+  }, true)
+  addEventListener('contextmenu', e => e.preventDefault())
+  addEventListener('beforeunload', e => { if (Module.kilnTouched) e.preventDefault() })
+  addEventListener('unhandledrejection', e => fail('kiln could not start: ' + (e.reason && e.reason.message || e.reason)))
+  if (!byId('canvas').getContext || !window.WebGL2RenderingContext) fail('this browser has no webgl 2, which kiln needs.')
+  else if (matchMedia('(hover: none) and (pointer: coarse)').matches)
+    byId('message').textContent = 'loading. kiln needs a keyboard and a mouse, so it works best on a computer.'
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

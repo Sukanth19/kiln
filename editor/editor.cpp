@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <stdexcept>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 using namespace kiln;
 
@@ -82,18 +85,24 @@ Editor::Editor(App& app, std::string projectsFolder, const Project* project)
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.IniFilename = nullptr;
+#ifndef __EMSCRIPTEN__  // nothing is kept there
     if (!app.capturing())  // captures always use the default layout
         if (char* folder = SDL_GetPrefPath("kiln", "editor")) {
             layoutFile_ = std::string(folder) + "layout.ini";
             SDL_free(folder);
             io.IniFilename = layoutFile_.c_str();
         }
+#endif
     if (!std::filesystem::exists(KILN_FONT) || !io.Fonts->AddFontFromFileTTF(KILN_FONT, 16)) io.Fonts->AddFontDefault();
     if (std::filesystem::exists(KILN_CODE_FONT)) codeFont_ = io.Fonts->AddFontFromFileTTF(KILN_CODE_FONT, 16);
     float scale = SDL_GetWindowDisplayScale(app.window()) / std::max(SDL_GetWindowPixelDensity(app.window()), 0.1f);
     applyStyle(scale > 0 ? scale : 1);
     ImGui_ImplSDL3_InitForOpenGL(app.window(), app.context());
+#ifdef __EMSCRIPTEN__
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
     ImGui_ImplOpenGL3_Init("#version 330 core");
+#endif
 
     refreshProjects();
     if (project) openProject(*project);
@@ -254,6 +263,14 @@ bool Editor::mayClose(App&) {
     return false;
 }
 
+void Editor::mouseLost(App&) {
+    if (!player_) setEngaged(false);  // a running game gets it back with a click
+}
+
+void Editor::run(const Project& project) {
+    attempt([&] { player_ = std::make_unique<Player>(app_, project, "", false); });
+}
+
 const Kind* Editor::findKind(const std::string& name) const {
     for (const Kind& k : session_->kinds)
         if (k.name == name) return &k;
@@ -321,6 +338,13 @@ void Editor::frame(App& app, float dt) {
     app.renderer().clearWindow(app.width(), app.height(), {0.06f, 0.055f, 0.055f});
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
+#ifdef __EMSCRIPTEN__
+    // The page asks before it closes once there is something to lose.
+    if (unsaved() && !warned_) {
+        warned_ = true;
+        EM_ASM({ Module.kilnTouched = true; });
+    }
+#endif
     const Session* s = session_.get();
     std::string title = !s ? "kiln" : s->project.name + " / " + s->scene + (unsaved() ? " *" : "") + " - kiln";
     if (title != SDL_GetWindowTitle(app.window())) SDL_SetWindowTitle(app.window(), title.c_str());

@@ -14,7 +14,20 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 option(KILN_SANITIZE "Build with address and undefined behaviour sanitizers" OFF)
 
-find_package(SDL3 REQUIRED)
+if(EMSCRIPTEN)
+  # Lua errors and ours are exceptions, everything has to agree on how they work.
+  add_compile_options(-fwasm-exceptions)
+  add_link_options(-fwasm-exceptions)
+  set(SDL_TESTS OFF)
+  set(SDL_STATIC ON)
+  set(SDL_SHARED OFF)
+  FetchContent_Declare(SDL3
+    URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.14/SDL3-3.4.14.tar.gz
+    URL_HASH SHA256=30d4aa2b3037718142b32dffd4e72f917ebb6cc5227150e7bb9c45efb2153aeb EXCLUDE_FROM_ALL)
+  FetchContent_MakeAvailable(SDL3)
+else()
+  find_package(SDL3 REQUIRED)
+endif()
 if(KILN_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined)
   add_link_options(-fsanitize=address,undefined)
@@ -31,6 +44,9 @@ add_library(imgui STATIC
 target_include_directories(imgui SYSTEM PUBLIC
   ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${imgui_SOURCE_DIR}/misc/cpp)
 target_link_libraries(imgui PUBLIC SDL3::SDL3 ${CMAKE_DL_LIBS})
+if(EMSCRIPTEN)
+  target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_ES3)
+endif()
 
 # Compiled as c++, so lua errors are exceptions and run destructors.
 FetchContent_Declare(lua
@@ -71,6 +87,22 @@ target_link_libraries(kiln_games PUBLIC kiln_engine marble_rules)
 add_executable(kiln editor/main.cpp editor/editor.cpp editor/panels.cpp editor/viewport.cpp editor/document.cpp
   editor/player.cpp)
 target_link_libraries(kiln PRIVATE kiln_games imgui)
+if(EMSCRIPTEN)
+  # The page gets its own small file system with everything in it.
+  target_compile_definitions(kiln PRIVATE KILN_SHADER_DIR="/shaders" KILN_PROJECTS_DIR="/projects"
+    KILN_FONT="/fonts/Roboto-Medium.ttf" KILN_CODE_FONT="/fonts/Cousine-Regular.ttf")
+  target_link_options(kiln PRIVATE
+    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=1MB -sENVIRONMENT=web
+    --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html
+    "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/assets/shaders@/shaders"
+    "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/projects@/projects"
+    "SHELL:--preload-file ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf@/fonts/Roboto-Medium.ttf"
+    "SHELL:--preload-file ${imgui_SOURCE_DIR}/misc/fonts/Cousine-Regular.ttf@/fonts/Cousine-Regular.ttf")
+  file(GLOB_RECURSE web_files CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/assets/* ${CMAKE_SOURCE_DIR}/projects/*)
+  set_target_properties(kiln PROPERTIES SUFFIX ".html" OUTPUT_NAME index RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/site
+    LINK_DEPENDS "${web_files};${CMAKE_SOURCE_DIR}/web/shell.html")
+  return()  # the tests run on the desktop
+endif()
 target_compile_definitions(kiln PRIVATE
   KILN_SHADER_DIR="${CMAKE_SOURCE_DIR}/assets/shaders"
   KILN_PROJECTS_DIR="${CMAKE_SOURCE_DIR}/projects"

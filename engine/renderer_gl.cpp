@@ -1,5 +1,4 @@
 #include "renderer.h"
-#include <GL/glcorearb.h>
 #include <SDL3/SDL.h>
 #include <cctype>
 #include <filesystem>
@@ -7,6 +6,10 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>  // webgl 2, linked directly
+#else
+#include <GL/glcorearb.h>
 
 // Opengl functions have to be looked up at runtime. This list is the loader.
 #define KILN_GL(X) \
@@ -21,20 +24,28 @@
     X(DeleteFramebuffers, DELETEFRAMEBUFFERS) X(DeleteProgram, DELETEPROGRAM) X(DeleteShader, DELETESHADER) \
     X(DeleteTextures, DELETETEXTURES) X(DeleteVertexArrays, DELETEVERTEXARRAYS) X(DepthMask, DEPTHMASK) \
     X(Disable, DISABLE) X(DrawArrays, DRAWARRAYS) X(DrawArraysInstanced, DRAWARRAYSINSTANCED) \
-    X(DrawBuffer, DRAWBUFFER) X(Enable, ENABLE) X(EnableVertexAttribArray, ENABLEVERTEXATTRIBARRAY) \
+    X(DrawBuffers, DRAWBUFFERS) X(Enable, ENABLE) X(EnableVertexAttribArray, ENABLEVERTEXATTRIBARRAY) \
     X(FramebufferTexture2D, FRAMEBUFFERTEXTURE2D) X(GenBuffers, GENBUFFERS) \
     X(GenFramebuffers, GENFRAMEBUFFERS) X(GenTextures, GENTEXTURES) X(GenVertexArrays, GENVERTEXARRAYS) X(GenerateMipmap, GENERATEMIPMAP) \
     X(GetProgramInfoLog, GETPROGRAMINFOLOG) X(GetProgramiv, GETPROGRAMIV) X(GetShaderInfoLog, GETSHADERINFOLOG) \
     X(GetShaderiv, GETSHADERIV) X(GetUniformLocation, GETUNIFORMLOCATION) X(LinkProgram, LINKPROGRAM) \
     X(PixelStorei, PIXELSTOREI) X(ReadBuffer, READBUFFER) X(ReadPixels, READPIXELS) \
-    X(ShaderSource, SHADERSOURCE) X(TexImage2D, TEXIMAGE2D) X(TexParameterfv, TEXPARAMETERFV) \
+    X(ShaderSource, SHADERSOURCE) X(TexImage2D, TEXIMAGE2D) \
     X(TexParameteri, TEXPARAMETERI) X(Uniform1f, UNIFORM1F) X(Uniform1i, UNIFORM1I) X(Uniform2f, UNIFORM2F) \
     X(Uniform3f, UNIFORM3F) X(Uniform3fv, UNIFORM3FV) X(Uniform4fv, UNIFORM4FV) \
     X(UniformMatrix4fv, UNIFORMMATRIX4FV) X(UseProgram, USEPROGRAM) X(VertexAttribDivisor, VERTEXATTRIBDIVISOR) \
     X(VertexAttribPointer, VERTEXATTRIBPOINTER) X(Viewport, VIEWPORT)
+#endif
 
 namespace kiln {
 namespace {
+
+#ifdef __EMSCRIPTEN__
+void loadGl() {}
+constexpr const char* kShaderHeader =
+    "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2DShadow;\n#line 1\n";
+#else
+constexpr const char* kShaderHeader = "#version 330 core\n#line 1\n";
 
 #define X(name, upper) PFNGL##upper##PROC gl##name = nullptr;
 KILN_GL(X)
@@ -47,6 +58,7 @@ void loadGl() {
     KILN_GL(X)
 #undef X
 }
+#endif
 
 constexpr int kShadowSize = 2048;
 constexpr float kShadowRange = 28.0f;  // half size of the lit area, world units
@@ -119,9 +131,9 @@ private:
         std::stringstream text;
         text << in.rdbuf();
         std::string source = text.str();
-        const char* ptr = source.c_str();
+        const char* parts[] = {kShaderHeader, source.c_str()};  // the files are the same on every platform
         GLuint id = glCreateShader(type);
-        glShaderSource(id, 1, &ptr, nullptr);
+        glShaderSource(id, 2, parts, nullptr);
         glCompileShader(id);
         GLint ok = 0;
         glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
@@ -238,20 +250,19 @@ struct Renderer::Impl {
         glGenTextures(1, &shadowMap);
         glBindTexture(GL_TEXTURE_2D, shadowMap);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT,
-                     GL_FLOAT, nullptr);
+                     GL_UNSIGNED_INT, nullptr);
         // Linear plus compare mode makes the gpu blend four shadow tests per sample.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-        const float lit[] = {1, 1, 1, 1};
-        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, lit);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glGenFramebuffers(1, &shadowFbo);
         glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowMap, 0);
-        glDrawBuffer(GL_NONE);
+        const GLenum none = GL_NONE;
+        glDrawBuffers(1, &none);
         glReadBuffer(GL_NONE);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
             throw std::runtime_error("shadow framebuffer is incomplete");

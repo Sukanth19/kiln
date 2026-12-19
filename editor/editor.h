@@ -24,6 +24,9 @@ public:
     void event(kiln::App& app, const SDL_Event& event) override;
     void frame(kiln::App& app, float dt) override;
     bool mayClose(kiln::App& app) override;
+    void mouseLost(kiln::App& app) override;
+    /// Runs a project in the whole window. Leaving it leads to the project list.
+    void run(const kiln::Project& project);
 
     struct LogLine {
         bool error;
@@ -119,6 +122,7 @@ private:
     float dragStart_ = 0;
     kiln::EntityDesc dragOriginal_;
 
+    [[maybe_unused]] bool warned_ = false;
     bool resetLayout_ = false, scrollTree_ = false, showScript_ = false;
     int showFiles_ = 0;  // frames until the files tab comes to the front
     std::string layoutFile_;

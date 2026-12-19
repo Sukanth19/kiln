@@ -1,4 +1,3 @@
-#version 330 core
 const int MAX_LIGHTS = 8;  // must match renderer_gl.cpp
 
 in vec3 vWorld;
@@ -21,7 +20,7 @@ out vec4 oColor;
 
 float sunlight() {
     vec3 p = vShadow.xyz / vShadow.w * 0.5 + 0.5;
-    if (p.z > 1.0) return 1.0;
+    if (any(greaterThan(abs(p - 0.5), vec3(0.5)))) return 1.0;  // outside of the map
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
     float sum = 0.0;
     for (int x = -1; x <= 1; ++x)

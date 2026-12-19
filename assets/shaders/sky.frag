@@ -1,4 +1,3 @@
-#version 330 core
 in vec3 vDirection;
 uniform vec3 uSun;
 out vec4 oColor;

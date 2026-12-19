@@ -46,6 +46,14 @@ int main(int argc, char** argv) {
         if (!name.empty())
             project = kiln::Project::load(name.find('/') == std::string::npos ? projects + "/" + name : name);
         if (play) config.title = project.name;
+#ifdef __EMSCRIPTEN__
+        // The browser calls the frames after main is over, so these stay alive.
+        auto* web = new kiln::App(config);
+        auto* shown = new Editor(*web, projects, name.empty() || play ? nullptr : &project);
+        if (play) shown->run(project);
+        web->run(*shown);
+        return 0;
+#endif
         kiln::App app(config);
         if (play) {
             Player player(app, project, scene, bot);

@@ -55,9 +55,11 @@ void PlayScene::update(Stage& stage, float dt) {
     if (stage.input.pressed("jump")) input_.jump = true;
 }
 
-void PlayScene::fixedUpdate(Stage&, float dt) {
+void PlayScene::fixedUpdate(Stage& stage, float dt) {
     world_->step(useBot_ ? bot_.think(*world_) : input_, dt);
     input_.jump = false;
+    if (!attract_)
+        for (const World::Noise& n : world_->noises) stage.playSound(n.sound, n.volume);
     prevFocus_ = focus_;
     Vec3 ball = world_->registry.get<Transform>(world_->player).position;
     if (length(ball - focus_) > 12) focus_ = prevFocus_ = ball;  // respawned

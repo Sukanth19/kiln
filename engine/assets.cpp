@@ -27,6 +27,11 @@ MeshHandle Assets::mesh(const std::string& name) {
     }
 }
 
+std::shared_ptr<const Sound> Assets::sound(const std::string& name) {
+    if (auto it = sounds_.find(name); it != sounds_.end()) return it->second;
+    return sounds_[name] = Audio::loadWav(root_ + "/sounds/" + name + ".wav");
+}
+
 TextureHandle Assets::texture(const std::string& name) {
     if (auto it = textures_.find(name); it != textures_.end()) return it->second;
     std::string file = root_ + "/textures/" + name + ".png";

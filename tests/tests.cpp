@@ -3,6 +3,8 @@
 #include "game_type.h"
 #include "input.h"
 #include "mesh_data.h"
+#include "mixer.h"
+#include "audio.h"
 #include "project.h"
 #include "script.h"
 #include "world.h"
@@ -424,12 +426,50 @@ static void testScripts() {
     }
 }
 
+static void testSound() {
+    auto flat = std::make_shared<Sound>();
+    flat->samples.assign(100, 0.1f);
+    Mixer mixer;
+    float out[80];
+    mixer.play(flat, 1);
+    mixer.play(flat, 2, 2);  // twice as loud, over in half the time
+    mixer.mix(out, 80);
+    CHECK(near(out[10], std::tanh(0.3f)) && near(out[70], std::tanh(0.1f)) && mixer.playing() == 1);
+    mixer.mix(out, 80);
+    CHECK(near(out[10], std::tanh(0.1f)) && out[30] == 0 && mixer.playing() == 0);
+    for (int i = 0; i < 100; ++i) mixer.play(flat, 4);
+    CHECK(mixer.playing() == Mixer::kMaxVoices);
+    mixer.mix(out, 80);
+    for (float v : out) CHECK(std::fabs(v) <= 1);
+    mixer.play(flat, 1, NAN);
+    mixer.play(nullptr);
+    mixer.volume = 0;
+    mixer.mix(out, 10);
+    CHECK(out[5] == 0);
+    // Every sound of the samples loads and can be heard, but does not clip.
+    int files = 0;
+    for (const auto& f : std::filesystem::recursive_directory_iterator(KILN_PROJECTS_DIR)) {
+        if (f.path().extension() != ".wav") continue;
+        ++files;
+        float peak = 0;
+        const auto sound = Audio::loadWav(f.path().string());  // has to outlive the loop
+        for (float v : sound->samples) peak = std::max(peak, std::fabs(v));
+        CHECK(peak > 0.1f && peak < 1);
+    }
+    CHECK(files > 5 && !errorOf([] { Audio::loadWav("/nothing.wav"); }).empty());
+}
+
 static void testLevels() {
     for (int level = 1; level <= 3; ++level) {
         auto scene = loadScene(KILN_PROJECTS_DIR "/marble/scenes/level" + std::to_string(level) + ".scene");
         World world(scene, noFiles);
         Bot bot;
-        while (!world.won && world.time < 120) world.step(bot.think(world), 1.0f / 120);
+        std::map<std::string, int> heard;
+        while (!world.won && world.time < 120) {
+            world.step(bot.think(world), 1.0f / 120);
+            for (const World::Noise& n : world.noises) ++heard[n.sound];
+        }
+        CHECK(heard["coin"] == world.gemsTotal && heard["win"] == 1 && heard["lose"] == world.falls);
         Vec3 p = world.registry.get<Transform>(world.player).position;
         std::printf("level %d: %s in %.1f s, %d falls, %d gems left, ball at %.1f %.1f %.1f\n", level,
                     world.won ? "won" : "NOT won", double(world.time), world.falls, world.gemsLeft, double(p.x),
@@ -447,6 +487,7 @@ int main() {
     testRoundTrip();
     testTextures();
     testScripts();
+    testSound();
     const auto folder = std::filesystem::temp_directory_path() / ("kiln-tests-" + std::to_string(SDL_GetTicksNS()) +
                                                                   "-" + std::to_string(SDL_GetCurrentThreadID()));
     std::filesystem::create_directories(folder);

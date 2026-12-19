@@ -8,6 +8,7 @@ my-game/
   scenes/*.scene   sorted by name, which is also the order of the levels
   meshes/*.obj
   textures/*.png
+  sounds/*.wav
   scripts/*.lua    for the game type lua
 ```
 

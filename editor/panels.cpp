@@ -161,6 +161,7 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Focus", "F")) frameSelection();
         ImGui::MenuItem("Grid", nullptr, &showGrid_);
         ImGui::MenuItem("Colliders", nullptr, &showColliders_);
+        if (ImGui::MenuItem("Mute", nullptr, app_.audio().muted())) app_.audio().setMuted(!app_.audio().muted());
         ImGui::Separator();
         if (ImGui::MenuItem("Reset layout")) resetLayout_ = true;
         ImGui::EndMenu();

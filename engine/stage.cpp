@@ -2,6 +2,16 @@
 
 namespace kiln {
 
+void Stage::playSound(const std::string& name, float volume, float pitch) {
+    if (missingSounds_.contains(name)) return;
+    try {
+        audio.play(assets.sound(name), volume, pitch);
+    } catch (const std::exception& e) {
+        missingSounds_.insert(name);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", e.what());
+    }
+}
+
 void Stage::switchScene() {
     if (!next_) return;
     scene_ = std::move(next_);

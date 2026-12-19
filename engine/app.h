@@ -1,4 +1,5 @@
 #pragma once
+#include "audio.h"
 #include "renderer.h"
 #include <SDL3/SDL.h>
 #include <memory>
@@ -43,6 +44,7 @@ public:
     void captureMouse(bool on);
 
     Renderer& renderer() { return *renderer_; }
+    Audio& audio() { return *audio_; }
     SDL_Window* window() { return window_; }
     SDL_GLContext context() { return gl_; }
     bool capturing() const { return config_.captureFrames > 0; }
@@ -57,6 +59,7 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
     std::unique_ptr<Renderer> renderer_;
+    std::unique_ptr<Audio> audio_;
     bool running_ = true, mouseCaptured_ = false;
     int width_ = 0, height_ = 0;
     float fps_ = 0;

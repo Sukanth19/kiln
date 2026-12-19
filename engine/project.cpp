@@ -92,6 +92,7 @@ Project Project::create(const std::string& parent, const std::string& name, cons
     fs::create_directories(p.folder + "/scenes");
     fs::create_directories(p.folder + "/meshes");
     fs::create_directories(p.folder + "/textures");
+    fs::create_directories(p.folder + "/sounds");
     fs::create_directories(p.folder + "/scripts");
     writeText(p.scenePath(p.start), firstScene);
     p.save();

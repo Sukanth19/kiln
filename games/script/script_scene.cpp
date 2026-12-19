@@ -39,6 +39,7 @@ void ScriptScene::enter(Stage& stage) {
         stage.renderer.text(left + px * 0.6f, top + px * 0.6f, px, text, {0.05f, 0.06f, 0.12f});
         stage.renderer.text(left, top, px, text, color);
     };
+    s.sound = [&stage](const std::string& name, float volume, float pitch) { stage.playSound(name, volume, pitch); };
     s.goTo = [this, &stage](const std::string& scene_) {
         const std::string next = scene_.empty() ? name_ : scene_;
         stage.setScene(std::make_unique<ScriptScene>(next));

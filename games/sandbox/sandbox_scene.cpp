@@ -40,6 +40,7 @@ void SandboxScene::throwBall(Stage& stage) {
     body.restitution = 0.3f;
     level_.registry.add(e, body);
     thrown_.push_back(e);
+    stage.playSound("throw", 0.6f);
 }
 
 void SandboxScene::update(Stage& stage, float dt) {
@@ -54,10 +55,15 @@ void SandboxScene::update(Stage& stage, float dt) {
     if (stage.input.pressed("throw")) throwBall(stage);
 }
 
-void SandboxScene::fixedUpdate(Stage&, float dt) {
+void SandboxScene::fixedUpdate(Stage& stage, float dt) {
     level_.rememberTransforms();
     level_.moveMovers(dt);
     level_.physics.step(level_.registry, dt);
+    // Only the hardest hit of each step, or a falling wall would be noise.
+    float hardest = 0;
+    for (const Contact& c : level_.physics.contacts())
+        if (!c.trigger) hardest = std::max(hardest, c.speed);
+    if (hardest > 2) stage.playSound("hit", std::min(hardest / 14, 1.0f), 0.9f + 0.02f * std::min(hardest, 15.0f));
 }
 
 Camera SandboxScene::camera(float) const { return {eye_, eye_ + forward()}; }

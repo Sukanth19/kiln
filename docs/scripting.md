@@ -45,6 +45,7 @@ Every entity runs its own copy of the script, so its variables are private. The 
 | `mouse()` | how far it moved: `dx, dy` |
 | `camera(x, y, z, tx, ty, tz)` | where it is and what it looks at |
 | `text(x, y, size, string, r, g, b)` | only in `draw`. 0 is left or top, 1 is right or bottom |
+| `sound(name, volume, pitch)` | a wav from the sounds folder, both are 1 if left out |
 | `scene(name)` `restart()` | go to another scene, or start this one again |
 | `time()` | seconds since the scene started |
 | `print(...)` | to the console |

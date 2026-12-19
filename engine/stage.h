@@ -5,6 +5,7 @@
 #include "renderer.h"
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,11 +30,13 @@ class Stage {
 public:
     static constexpr float kFixedStep = 1.0f / 120.0f;
 
-    Stage(Renderer& r, Assets& a) : renderer(r), assets(a) {}
+    Stage(Renderer& r, Assets& a, Audio& s) : renderer(r), assets(a), audio(s) {}
+    ~Stage() { audio.stopAll(); }
 
     Input input;
     Renderer& renderer;
     Assets& assets;
+    Audio& audio;
     /// Where scenes come from. The editor returns what is being edited.
     std::function<std::vector<EntityDesc>(const std::string&)> loadScene;
     /// Source of a lua script by name.
@@ -45,6 +48,8 @@ public:
     /// Takes effect at the start of the next frame, so it is safe from a scene.
     void setScene(std::unique_ptr<Scene> next) { next_ = std::move(next); }
     void quit() { finished_ = true; }
+    /// A missing file is logged once and stays silent after that.
+    void playSound(const std::string& name, float volume = 1, float pitch = 1);
     void captureMouse(bool on) { wantsMouse_ = on; }
     bool finished() const { return finished_; }
     bool wantsMouse() const { return wantsMouse_; }
@@ -58,6 +63,7 @@ public:
 
 private:
     void switchScene();
+    std::set<std::string> missingSounds_;
     std::unique_ptr<Scene> scene_, next_;
     bool finished_ = false, wantsMouse_ = false;
     int width_ = 1, height_ = 1;

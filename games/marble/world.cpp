@@ -107,6 +107,7 @@ bool World::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
 
 void World::respawn() {
     ++falls;
+    noises.push_back({"lose"});
     registry.get<Transform>(player).teleport(spawnPoint_);
     RigidBody& body = registry.get<RigidBody>(player);
     body.velocity = body.angularVelocity = {};
@@ -129,6 +130,7 @@ void World::movePlayer(const PlayerInput& input, float dt) {
     if (sinceGround_ < kForgiveness && sinceJumpPress_ < kForgiveness) {
         body.velocity.y = std::max(body.velocity.y, 0.0f) + kJumpSpeed;
         sinceGround_ = sinceJumpPress_ = 1;
+        noises.push_back({"jump", 0.6f});
     }
     // Only push while below top speed in that direction: steering and braking
     // stay available and speed from elsewhere is never taken away.
@@ -147,12 +149,15 @@ void World::handleContacts() {
         Vec3 away = c.a == player ? -c.normal : c.normal;  // from the other thing to the player
         if (!c.trigger) {
             if (away.y > 0.6f) grounded = true;
+            if (c.speed > 2) noises.push_back({"hit", std::min(c.speed / 12, 1.0f)});
         } else if (registry.has<Gem>(other)) {
             registry.destroy(other);
             --gemsLeft;
+            noises.push_back({"coin", 0.7f});
         } else if (registry.has<Hazard>(other)) {
             dead = true;
         } else if (registry.has<Goal>(other) && gemsLeft == 0) {
+            if (!won) noises.push_back({"win"});
             won = true;
         }
     }
@@ -161,6 +166,7 @@ void World::handleContacts() {
 
 void World::step(const PlayerInput& input, float dt) {
     rememberTransforms();
+    noises.clear();
     if (!won) time += dt;
     moveMovers(dt);
     movePlayer(won ? PlayerInput{} : input, dt);

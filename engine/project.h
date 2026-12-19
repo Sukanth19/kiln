@@ -4,7 +4,7 @@
 
 namespace kiln {
 
-/// A folder with a project.kiln file, scenes/, meshes/, textures/ and scripts/.
+/// A folder with a project.kiln file, scenes/, meshes/, textures/, sounds/ and scripts/.
 struct Project {
     std::string folder;
     std::string name;

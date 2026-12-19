@@ -4,7 +4,7 @@
 using namespace kiln;
 
 Player::Player(App& app, const Project& project, const std::string& scene, bool bot)
-    : assets_(project.folder, app.renderer()), stage_(app.renderer(), assets_) {
+    : assets_(project.folder, app.renderer()), stage_(app.renderer(), assets_, app.audio()) {
     const GameType* type = findGameType(project.game);
     if (!type) throw std::runtime_error("project " + project.name + " wants an unknown game: " + project.game);
     stage_.scenes = project.scenes();

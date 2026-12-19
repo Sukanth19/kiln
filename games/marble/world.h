@@ -38,6 +38,12 @@ public:
     std::vector<Waypoint> waypoints;
     int gemsLeft = 0, gemsTotal = 0, falls = 0;
     float time = 0;
+    /// What could be heard in the last step.
+    struct Noise {
+        const char* sound;
+        float volume = 1;
+    };
+    std::vector<Noise> noises;
     bool won = false;
     bool grounded = false;
 

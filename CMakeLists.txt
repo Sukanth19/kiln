@@ -47,12 +47,13 @@ add_compile_options(-Wall -Wextra -Wshadow)
 
 # No window or gpu needed: ecs, physics, levels, files.
 add_library(kiln_core engine/physics.cpp engine/scene_file.cpp engine/mesh_data.cpp engine/level.cpp
-  engine/project.cpp engine/script.cpp)
+  engine/project.cpp engine/script.cpp engine/mixer.cpp)
 target_include_directories(kiln_core PUBLIC engine)
 target_link_libraries(kiln_core PRIVATE lua)
 
 # Window, input, opengl, running a game.
-add_library(kiln_engine engine/app.cpp engine/input.cpp engine/assets.cpp engine/renderer_gl.cpp engine/stage.cpp)
+add_library(kiln_engine engine/app.cpp engine/input.cpp engine/assets.cpp engine/renderer_gl.cpp engine/stage.cpp
+  engine/audio.cpp)
 target_link_libraries(kiln_engine PUBLIC kiln_core SDL3::SDL3)
 
 # The rules of the marble game, headless so the tests can play its levels.

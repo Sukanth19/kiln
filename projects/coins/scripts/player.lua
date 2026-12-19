@@ -7,11 +7,15 @@ function update(dt)
     if key("d") or key("right") then self.vx = self.vx + push * dt end
     if key("w") or key("up") then self.vz = self.vz - push * dt end
     if key("s") or key("down") then self.vz = self.vz + push * dt end
-    if pressed("space") and self.grounded then self.vy = jump end
+    if pressed("space") and self.grounded then
+      self.vy = jump
+      sound("jump", 0.6)
+    end
   end
   camera(self.x * 0.6, 10, self.z * 0.6 + 11, self.x * 0.8, 0, self.z * 0.8)
 end
 
-function touch(other)
+function touch(other, speed)
+  if speed > 2 and other.name ~= "coin" then sound("hit", math.min(speed / 12, 1)) end
   if other.name == "hunter" then game.lose("CAUGHT") end
 end

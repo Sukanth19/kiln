@@ -7,6 +7,7 @@ game.over = false
 function game.lose(why)
   if game.over then return end
   game.over, game.message = true, why
+  sound("lose")
 end
 
 function start()
@@ -24,6 +25,7 @@ function update(dt)
   seconds = seconds - dt
   if game.score == goal then
     game.over, game.won, game.message = true, true, "YOU GOT THEM ALL"
+    sound("win")
   elseif seconds <= 0 then
     game.lose("TIME IS UP")
   end

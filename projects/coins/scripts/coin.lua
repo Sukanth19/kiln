@@ -8,6 +8,7 @@ end
 function touch(other)
   if other.name == "player" and not game.over then
     game.score = game.score + 1
+    sound("coin", 0.7, 1 + game.score * 0.05)  -- a bit higher every time
     self:destroy()
   end
 end

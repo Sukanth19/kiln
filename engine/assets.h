@@ -1,4 +1,5 @@
 #pragma once
+#include "audio.h"
 #include "level.h"
 #include "renderer.h"
 #include <map>
@@ -18,12 +19,15 @@ public:
     MeshHandle mesh(const std::string& name) override;
     /// Loads textures/<name>.png.
     TextureHandle texture(const std::string& name) override;
+    /// Loads sounds/<name>.wav.
+    std::shared_ptr<const Sound> sound(const std::string& name);
 
 private:
     std::string root_;
     Renderer& renderer_;
     std::map<std::string, MeshHandle> meshes_;
     std::map<std::string, TextureHandle> textures_;
+    std::map<std::string, std::shared_ptr<const Sound>> sounds_;
 };
 
 }  // namespace kiln

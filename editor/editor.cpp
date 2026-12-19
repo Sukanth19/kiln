@@ -214,7 +214,7 @@ void Editor::play(bool bot) {
     if (s.scene.empty()) return;
     s.document.endEdit();
     dragAxis_ = -1;
-    s.stage = std::make_unique<Stage>(app_.renderer(), s.assets);
+    s.stage = std::make_unique<Stage>(app_.renderer(), s.assets, app_.audio());
     s.stage->inEditor = true;
     s.stage->scenes = s.project.scenes();
     // The scene on screen plays as it is, saved or not.

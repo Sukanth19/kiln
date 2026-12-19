@@ -27,10 +27,12 @@ App::App(AppConfig config) : config_(std::move(config)) {
     if (!gl_) sdlFail("cannot create an opengl 3.3 context");
     SDL_GL_SetSwapInterval(config_.captureFrames > 0 ? 0 : 1);
     renderer_ = std::make_unique<Renderer>(config_.shaderDir);
+    audio_ = std::make_unique<Audio>(!capturing());
     SDL_GetWindowSizeInPixels(window_, &width_, &height_);
 }
 
 App::~App() {
+    audio_.reset();
     renderer_.reset();  // needs the context alive
     if (gl_) SDL_GL_DestroyContext(gl_);
     if (window_) SDL_DestroyWindow(window_);

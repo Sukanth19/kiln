@@ -1,19 +1,26 @@
 # kiln
 
-A small 3D game engine written from scratch in C++20, with a playable marble
-game built on top of it. SDL3 opens the window and OpenGL 3.3 talks to the GPU.
-Everything else is in this repo: the math, entity component system, physics,
-renderer, level format and even the font.
+A small 3D game engine with its own editor, written in C++20. Build a scene, press
+play, and it runs right there in the viewport.
 
-![level 2, rolling towards a moving platform](docs/level2.webp)
+![the kiln editor](docs/editor.webp)
 
-| | |
+The math, entity component system, physics, renderer and file formats are written
+from scratch. SDL3 opens the window, OpenGL 3.3 talks to the GPU and
+[Dear ImGui](https://github.com/ocornut/imgui) draws the editor's panels.
+
+It comes with two sample projects:
+
+| sandbox | marble |
 |---|---|
-| ![title screen](docs/title.webp) | ![level 1](docs/level1.webp) |
-| ![level 3](docs/level3.webp) | **The game:** roll the marble, collect every gem to open the goal, ride the ferries, knock over the crates and stay away from anything red. |
+| ![sandbox](docs/sandbox.webp) | ![marble](docs/level2.webp) |
+| No rules, just physics. Fly around and throw balls at things. | A small game with three levels. Collect every gem to open the goal. |
 
 ## Features
 
+- **Editor** with a 3D viewport, move and scale arrows, inspector, undo, files and a console
+- **Play in the editor**, with pause and single steps, also with unsaved changes
+- **Projects** made in the editor and stored as plain text
 - **ECS** with sparse set storage and generational entity handles
 - **Physics** with rolling, friction, bouncing, stacking, triggers and moving platforms
 - **Renderer** with sun shadows, up to 8 point lights, instancing, fog, sky and a HUD
@@ -22,12 +29,12 @@ renderer, level format and even the font.
 - **Input actions**, so the game asks for "jump" and not for a key
 - **Assets** loaded once and shared, with shaders that reload while the game runs
 - **Headless mode** that renders frames without a window
-- **A bot** that plays every level as part of the tests
+- **Pluggable games**: marble is one, and its levels are tested by a bot that plays them
 
 ## Build and run
 
 You need CMake 3.20 or newer, Ninja, a C++20 compiler, SDL3 and the OpenGL
-headers. It is developed and tested on Arch Linux, where that is:
+headers. CMake downloads Dear ImGui, pinned to one commit. It is developed and tested on Arch Linux, where that is:
 
 ```sh
 sudo pacman -S cmake ninja gcc sdl3 libglvnd
@@ -40,30 +47,64 @@ git clone https://github.com/Sukanth19/kiln.git
 cd kiln
 cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-./build/marble
+./build/kiln
 ```
 
-### Controls
+### Using the editor
+
+Pick a project or make a new one. Click things to select them, drag the arrows to
+move them, change the rest in the inspector and press F5 to play.
 
 | key | action |
 |---|---|
-| W A S D | roll |
-| space | jump |
-| mouse, arrow keys, Q and E | look around |
-| R | restart, also reloads the level file |
-| F3 | stats |
-| escape | back to the title, or quit from there |
+| left click | select |
+| right drag | look around, with WASD and QE to fly |
+| middle drag, wheel | pan, go closer |
+| W, E | move tool, scale tool |
+| F | focus the selection |
+| Ctrl+D, Del | duplicate, delete |
+| Ctrl+Z, Ctrl+Y | undo, redo |
+| Ctrl+S | save |
+| F5 | play or stop |
+| escape | get the mouse back while playing |
+
+In the marble game WASD rolls, space jumps and the mouse looks around. In the
+sandbox WASD flies and space throws a ball. R restarts both.
 
 ### Options
 
 ```sh
-./build/marble --level 2             # skip the title
-./build/marble --level 2 --bot       # watch the bot play
-./build/marble --assets my_assets    # use another asset folder
-./build/marble --level 1 --bot --capture 130 shot.bmp   # render frame 130 without a window
+./build/kiln marble                  # open a project in the editor
+./build/kiln marble --play           # run it without the editor
+./build/kiln marble --play --scene level2 --bot        # watch the bot
+./build/kiln sandbox --capture 30 editor.bmp           # render frame 30 without a window
 ```
 
 ## How it works
+
+### Editor, stage and games
+
+```mermaid
+flowchart TD
+    E[editor] --> S[stage<br>runs a game]
+    P[player<br>--play] --> S
+    S --> G[game type<br>sandbox, marble, ...]
+    G --> L[level<br>entities + physics]
+    E -- edits --> F[scene file]
+    F --> L
+```
+
+The editor never changes live entities. It edits the lines of the scene file in
+memory and builds the level from them again after each change. That makes undo
+simple, as every step is only a copy of that list, and what you see is always
+exactly what gets saved. Comments in the file survive too.
+
+A game can be shown in a window or in the editor's viewport without knowing which,
+because both hand it a `Stage`.
+
+**Adding a game** means implementing `GameType` from `games/game_type.h` and adding
+it to the list in `game_type.cpp`. It lists its entity kinds and their keys, and
+the add menu and inspector are built from that list.
 
 ### The main loop
 
@@ -82,7 +123,7 @@ Physics gets unstable and unpredictable when the time step changes, so it always
 advances by exactly 1/120 s. Each frame runs as many steps as fit in the time
 that passed. What is left over says how far to blend between the last two steps,
 which keeps motion smooth on any monitor. After a long stall the game slows down
-instead of trying to catch up. See `engine/app.cpp`.
+instead of trying to catch up. See `engine/stage.cpp`.
 
 ### Entity component system
 
@@ -139,7 +180,7 @@ nothing can push them.
 ### Rendering
 
 Game code only sees `engine/renderer.h`, which has no OpenGL in it. All GL calls
-are in `engine/renderer_gl.cpp`. A frame has four passes:
+are in `engine/renderer_gl.cpp`. A frame has up to five passes:
 
 1. **Shadow.** The scene's depth as seen from the sun, into a 2048 x 2048 map. The map
    follows the camera in whole texels so shadow edges do not shimmer.
@@ -147,7 +188,8 @@ are in `engine/renderer_gl.cpp`. A frame has four passes:
    lights, fog and tone mapping. Objects with the same mesh are drawn with a single
    instanced call.
 3. **Sky.** One triangle behind everything, filling the pixels that are still empty.
-4. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
+4. **Lines.** The grid and outlines of the editor.
+5. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
 
 ### Assets
 
@@ -167,12 +209,12 @@ platform 0 -0.5 -9.1 size=4,1,4 to=0,-0.5,-19 speed=4 pause=2
 goal 0 0.05 -37
 ```
 
-Edit one and press R in the game to see it. Mistakes are reported with their line
-number. The whole format is in [assets/levels/README.md](assets/levels/README.md).
+The editor writes these, but a text editor works as well. Mistakes are reported with
+their line number. The whole format is in [projects/README.md](projects/README.md).
 
 ### The bot
 
-`game/world.cpp` has all the rules and knows nothing about windows or graphics.
+`games/marble/world.cpp` has all the rules of the marble game and knows nothing about windows or graphics.
 So a test can run a full level in a few milliseconds, with a bot that follows the
 waypoints in the level file. It plays by the same rules and input as a person. If a
 change to the physics or a level makes it impossible to finish, the tests fail. The
@@ -181,26 +223,29 @@ bot also plays behind the title screen.
 ## Project layout
 
 ```
-engine/            the engine, knows nothing about marbles
+engine/            the engine, knows nothing about the games or the editor
   math.h             vectors, quaternions, matrices
   ecs.h              entities and components
   components.h       transform, collider, rigid body, material, light
   physics.*          collision and solver
+  level.*            builds entities from a scene, the basic kinds
+  scene_file.*       reads and writes scenes
+  project.*          project folders
+  stage.*            runs a game with a fixed time step
   renderer.h         what to draw
   renderer_gl.cpp    how opengl draws it
-  mesh_data.*        cube, sphere and the obj parser
-  scene_file.*       level file parser
-  assets.*  input.*  app.*
-game/              the marble game
-  world.*            components, rules and spawning
-  bot.*              plays the levels
-  play_scene.*       camera, controls, hud, title
-assets/            shaders, meshes, levels
+  mesh_data.*  assets.*  input.*  app.*
+editor/
+  document.*         the edited scene, selection and undo, without ui
+  editor.*           projects, saving, playing
+  panels.cpp         project list, scene tree, inspector, files, console
+  viewport.cpp       camera, picking, arrows
+  player.*           runs a project without the editor
+games/             game_type.h, sandbox/ and marble/
+projects/          the sample projects, and the ones you make
+assets/shaders/
 tests/             one program, no framework
 ```
-
-It builds as layers: `kiln_core` (no window needed), `kiln` (adds SDL and OpenGL),
-`marble_rules` (the game without graphics) and `marble`.
 
 ## Tests
 
@@ -208,12 +253,14 @@ It builds as layers: `kiln_core` (no window needed), `kiln` (adds SDL and OpenGL
 ctest --test-dir build --output-on-failure
 ```
 
-They cover the math, ECS, physics, file parsers and input, compare the broad phase
-with a brute force check, and let the bot finish all levels. For memory errors and
+They cover the math, ECS, physics, files, projects, input and the editor's undo, compare the broad phase
+with a brute force check, and let the bot finish all marble levels. For memory errors and
 undefined behaviour, make a second build with `-DKILN_SANITIZE=ON`.
 
 ## Limits and ideas
 
+- Game logic is C++. Scripting in the editor would be the next big step.
+- One selection at a time, and no parenting or prefabs.
 - Boxes never rotate, only spheres do. Full rotation needs box-box contact manifolds.
 - No textures, sound or gamepad support yet.
 - Everything is drawn, even off screen. Frustum culling would fix that.

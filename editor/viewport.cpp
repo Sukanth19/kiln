@@ -119,7 +119,8 @@ void Editor::drawLevel(int width, int height) {
     Renderer& r = app_.renderer();
     Session& s = *session_;
     r.beginFrame(width, height, camera(), true);
-    renderEntities(r, s.level->registry, 1);
+    s.level->moveParticles(std::min(ImGui::GetIO().DeltaTime, 0.1f));  // so emitters can be seen
+    renderLevel(r, *s.level, 1);
     if (showGrid_) {
         // Follows the camera, so it seems endless.
         constexpr int kHalf = 40;

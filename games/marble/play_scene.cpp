@@ -76,7 +76,7 @@ Camera PlayScene::camera(float alpha) const {
 
 void PlayScene::render(Stage& stage, float alpha) {
     Renderer& r = stage.renderer;
-    renderEntities(r, world_->registry, alpha);
+    renderLevel(r, *world_, alpha);
 
     const float w = float(stage.width()), h = float(stage.height());
     const float px = std::max(1.0f, std::floor(h / 240));  // one font pixel

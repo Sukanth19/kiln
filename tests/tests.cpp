@@ -500,6 +500,7 @@ static void testScripts() {
         {"function update() self.x = 0/0 end", "finite"},
         {"function update() text(0, 0, 1, 'x') end", "inside draw"},
         {"function update() self:push(1, 0, 0) end", "mass"},
+        {"function update() burst(0, 0, 0, {color = 'red'}) end", "burst"},
         {"function update() self:spin(1, 0, 0) end", "spin"},
         {"function update() self:turn(0/0, 0, 0) end", "finite"},
         {"function update() spawn('nonsense', 0, 0, 0) end", "unknown kind"},
@@ -541,6 +542,60 @@ static void testScripts() {
         fresh.host->draw();
         CHECK(fresh.errors.empty() && fresh.printed.size() == 1);
     }
+}
+
+static void testParticles() {
+    Particles p;
+    Burst b;
+    b.count = 200;
+    b.life = 1;
+    p.emit({1, 2, 3}, b);
+    CHECK(p.all().size() == 200);
+    Vec3 sum;
+    for (const Particle& q : p.all()) {
+        CHECK(q.position == (Vec3{1, 2, 3}) && length(q.velocity) <= b.speed + 1e-3f && length(q.velocity) >= b.speed * 0.49f);
+        sum += normalize(q.velocity);
+    }
+    CHECK(length(sum) / 200 < 0.2f);  // all directions
+    for (int i = 0; i < 60; ++i) p.update(1.0f / 120);
+    CHECK(p.all().size() == 200 && p.all()[0].velocity.y < 1);  // none before 0.6 of a life, and they fall
+    for (int i = 0; i < 61; ++i) p.update(1.0f / 120);
+    CHECK(p.all().empty());
+    b.spread = 0;
+    b.direction = {5, 0, 0};
+    p.emit({}, b);
+    for (const Particle& q : p.all()) CHECK(near(normalize(q.velocity), {1, 0, 0}));
+    b.count = 100000;
+    p.emit({}, b);
+    CHECK(p.all().size() == Particles::kMax);
+
+    // An emitter sends them out at its rate, the way it is turned.
+    Level level;
+    std::istringstream in("emitter 0 1 0 rate=60 life=10 spread=0 gravity=0 rotation=0,0,-90 glow=1\n");
+    level.populate(parseScene(in), noFiles);
+    for (int i = 0; i < 120; ++i) level.moveParticles(1.0f / 120);
+    CHECK(std::abs(int(level.particles.all().size()) - 60) <= 1);
+    for (const Particle& q : level.particles.all()) CHECK(q.glow && q.velocity.x > 0.1f && near(q.position.y, 1));
+
+    // From scripts, with dust that rises from a hit.
+    ScriptRun run("empty 0 0 0 script=a\nemitter 0 0 0 rate=0 script=b\n",
+                  {{"a", "function start() burst(1, 2, 3, {count = 5, color = {1, 0, 0}, glow = true}) burst(0, 0, 0) end"},
+                   {"b", "function start() self.rate = 120 end"}});
+    run.step();
+    CHECK(run.errors.empty() && run.level.particles.all().size() == 21 && run.level.particles.all()[0].glow);
+    CHECK(near(run.level.particles.all()[0].color, {1, 0, 0}) && !run.level.particles.all()[20].glow);
+    for (int i = 0; i < 12; ++i) run.level.moveParticles(1.0f / 120);
+    CHECK(run.level.particles.all().size() >= 32);
+
+    Level drop;
+    std::istringstream floor("box 0 -0.5 0 size=9,1,9\nsphere 2 1 0 mass=1\n");
+    drop.populate(parseScene(floor), noFiles);
+    drop.registry.get<RigidBody>(drop.entities[1]).velocity.y = -8;
+    for (int i = 0; i < 30; ++i) {
+        drop.physics.step(drop.registry, 1.0f / 120);
+        drop.raiseDust();
+    }
+    CHECK(!drop.particles.all().empty() && near(drop.particles.all()[0].position, {2, 0, 0}, 0.1f));
 }
 
 static void testSound() {
@@ -652,6 +707,7 @@ int main() {
     testRoundTrip();
     testTextures();
     testScripts();
+    testParticles();
     testSound();
     const auto folder = std::filesystem::temp_directory_path() / ("kiln-tests-" + std::to_string(SDL_GetTicksNS()) +
                                                                   "-" + std::to_string(SDL_GetCurrentThreadID()));

@@ -18,7 +18,7 @@
     X(BlitFramebuffer, BLITFRAMEBUFFER) X(ClearColor, CLEARCOLOR) X(DeleteRenderbuffers, DELETERENDERBUFFERS) \
     X(FramebufferRenderbuffer, FRAMEBUFFERRENDERBUFFER) X(GenRenderbuffers, GENRENDERBUFFERS) \
     X(RenderbufferStorageMultisample, RENDERBUFFERSTORAGEMULTISAMPLE) X(BindTexture, BINDTEXTURE) X(BindVertexArray, BINDVERTEXARRAY) \
-    X(BlendFunc, BLENDFUNC) X(BufferData, BUFFERDATA) X(CheckFramebufferStatus, CHECKFRAMEBUFFERSTATUS) \
+    X(BlendFunc, BLENDFUNC) X(BlendFuncSeparate, BLENDFUNCSEPARATE) X(BufferData, BUFFERDATA) X(CheckFramebufferStatus, CHECKFRAMEBUFFERSTATUS) \
     X(Clear, CLEAR) X(CompileShader, COMPILESHADER) X(CreateProgram, CREATEPROGRAM) \
     X(CreateShader, CREATESHADER) X(CullFace, CULLFACE) X(DeleteBuffers, DELETEBUFFERS) \
     X(DeleteFramebuffers, DELETEFRAMEBUFFERS) X(DeleteProgram, DELETEPROGRAM) X(DeleteShader, DELETESHADER) \
@@ -63,6 +63,7 @@ void loadGl() {
 constexpr int kShadowSize = 2048;
 constexpr float kShadowRange = 28.0f;  // half size of the lit area, world units
 constexpr int kMaxLights = 8;          // must match scene.frag
+constexpr float kGlowStrength = 0.9f;
 const Vec3 kSun = normalize(Vec3{0.45f, 1.0f, 0.3f});  // direction towards the sun
 
 // Classic 5x7 font, ascii 32 to 90. One byte per column, lowest bit on top.
@@ -189,6 +190,12 @@ struct LineVertex {
     Vec3 position;
     float r, g, b, a;
 };
+struct ParticleVertex {
+    Vec3 position;
+    float radius;
+    Vec3 color;
+    float alpha;
+};
 struct GpuMesh {
     GLuint vao = 0, vertices = 0, instances = 0;
     GLsizei count = 0;
@@ -208,7 +215,7 @@ void attribute(GLuint slot, int size, size_t stride, size_t offset, bool perInst
 }  // namespace
 
 struct Renderer::Impl {
-    Program scene, shadow, sky, ui, lines;
+    Program scene, shadow, sky, ui, lines, particles, down, up, post;
     std::vector<GpuMesh> meshes;
     std::vector<QueuedLight> lights;
     std::vector<MeshHandle> freeMeshes;
@@ -216,10 +223,18 @@ struct Renderer::Impl {
     std::vector<TextureHandle> freeTextures;
     std::vector<UiVertex> uiVertices;
     std::vector<LineVertex> lineVertices;
+    std::vector<ParticleVertex> dust, sparks;
     GLuint shadowMap = 0, shadowFbo = 0, emptyVao = 0, uiVao = 0, uiBuffer = 0, lineVao = 0, lineBuffer = 0;
-    // The viewport is drawn with 4 samples and then resolved into a texture.
-    GLuint msFbo = 0, msColor = 0, msDepth = 0, viewFbo = 0, viewTexture = 0;
-    int viewWidth = 0, viewHeight = 0;
+    GLuint particleVao = 0, particleBuffer = 0;
+    struct Target {
+        GLuint fbo = 0, texture = 0;
+        int width = 0, height = 0;
+    };
+    // The scene is drawn with 4 samples and resolved into a texture. Its alpha
+    // says how much a pixel glows. The view is what the editor shows.
+    GLuint msFbo = 0, msColor = 0, msDepth = 0;
+    Target resolved, view;
+    std::vector<Target> glow;  // each one half the size of the one before
     bool toViewport = false;
     int width = 0, height = 0;
     Camera camera;
@@ -228,7 +243,9 @@ struct Renderer::Impl {
     explicit Impl(const std::string& dir)
         : scene(dir, "scene.vert", "scene.frag"), shadow(dir, "shadow.vert", "shadow.frag"),
           sky(dir, "sky.vert", "sky.frag"), ui(dir, "ui.vert", "ui.frag"),
-          lines(dir, "line.vert", "ui.frag") {
+          lines(dir, "line.vert", "ui.frag"), particles(dir, "particle.vert", "particle.frag"),
+          down(dir, "post.vert", "glow_down.frag"), up(dir, "post.vert", "glow_up.frag"),
+          post(dir, "post.vert", "post.frag") {
         const unsigned char white[] = {255, 255, 255, 255};
         textures.push_back(upload(1, 1, white));
         glGenVertexArrays(1, &emptyVao);
@@ -246,6 +263,11 @@ struct Renderer::Impl {
         glBindBuffer(GL_ARRAY_BUFFER, lineBuffer);
         attribute(0, 3, sizeof(LineVertex), 0);
         attribute(1, 4, sizeof(LineVertex), offsetof(LineVertex, r));
+
+        glGenVertexArrays(1, &particleVao);
+        glGenBuffers(1, &particleBuffer);
+        glBindVertexArray(particleVao);
+        glBindBuffer(GL_ARRAY_BUFFER, particleBuffer);
 
         glGenTextures(1, &shadowMap);
         glBindTexture(GL_TEXTURE_2D, shadowMap);
@@ -272,7 +294,9 @@ struct Renderer::Impl {
     ~Impl() {
         for (GpuMesh& m : meshes) free(m);
         for (GLuint t : textures) glDeleteTextures(1, &t);
-        freeViewport();
+        freeTargets();
+        glDeleteBuffers(1, &particleBuffer);
+        glDeleteVertexArrays(1, &particleVao);
         glDeleteBuffers(1, &lineBuffer);
         glDeleteVertexArrays(1, &lineVao);
         glDeleteBuffers(1, &uiBuffer);
@@ -301,19 +325,45 @@ struct Renderer::Impl {
         m = {};
     }
 
-    void freeViewport() {
-        glDeleteFramebuffers(1, &msFbo);
-        glDeleteFramebuffers(1, &viewFbo);
-        glDeleteRenderbuffers(1, &msColor);
-        glDeleteRenderbuffers(1, &msDepth);
-        glDeleteTextures(1, &viewTexture);
+    static void free(Target& t) {
+        glDeleteFramebuffers(1, &t.fbo);
+        glDeleteTextures(1, &t.texture);
+        t = {};
     }
 
-    void resizeViewport(int w, int h) {
-        if (w == viewWidth && h == viewHeight) return;
-        freeViewport();
-        viewWidth = w;
-        viewHeight = h;
+    void freeTargets() {
+        glDeleteFramebuffers(1, &msFbo);
+        glDeleteRenderbuffers(1, &msColor);
+        glDeleteRenderbuffers(1, &msDepth);
+        free(resolved);
+        free(view);
+        for (Target& t : glow) free(t);
+        glow.clear();
+    }
+
+    static Target makeTarget(int w, int h, GLint format, GLenum type) {
+        Target t{0, 0, w, h};
+        glGenTextures(1, &t.texture);
+        glBindTexture(GL_TEXTURE_2D, t.texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGBA, type, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1, &t.fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.texture, 0);
+        checkTarget();
+        return t;
+    }
+    static void checkTarget() {
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("a framebuffer is incomplete");
+    }
+
+    void resizeTargets(int w, int h) {
+        if (w == resolved.width && h == resolved.height) return;
+        freeTargets();
         auto storage = [&](GLuint& id, GLenum format, GLenum attachment) {
             glGenRenderbuffers(1, &id);
             glBindRenderbuffer(GL_RENDERBUFFER, id);
@@ -324,17 +374,78 @@ struct Renderer::Impl {
         glBindFramebuffer(GL_FRAMEBUFFER, msFbo);
         storage(msColor, GL_RGBA8, GL_COLOR_ATTACHMENT0);
         storage(msDepth, GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT);
-        bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        glGenTextures(1, &viewTexture);
-        glBindTexture(GL_TEXTURE_2D, viewTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glGenFramebuffers(1, &viewFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, viewFbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
-        if (!ok || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            throw std::runtime_error("viewport framebuffer is incomplete");
+        checkTarget();
+        resolved = makeTarget(w, h, GL_RGBA8, GL_UNSIGNED_BYTE);
+        view = makeTarget(w, h, GL_RGBA8, GL_UNSIGNED_BYTE);
+        // Down to a few pixels, so the glow is equally wide at every resolution.
+        // 10 bits per colour, or the soft edges would show steps.
+        while (glow.size() < 2 || h >> glow.size() > 24) {
+            const int k = int(glow.size()) + 1;
+            glow.push_back(makeTarget(std::max(w >> k, 1), std::max(h >> k, 1), GL_RGB10_A2, GL_UNSIGNED_INT_2_10_10_10_REV));
+        }
+    }
+
+    /// Fills `to` by running a shader once for every pixel.
+    void fullScreen(const Target& to, GLuint source) {
+        glBindFramebuffer(GL_FRAMEBUFFER, to.fbo);
+        glViewport(0, 0, to.width, to.height);
+        glBindTexture(GL_TEXTURE_2D, source);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        ++stats.drawCalls;
+    }
+
+    /// Blurs what shines: half the size again and again, then back up, adding
+    /// every size to the next. Small sizes give the wide, soft part.
+    void blurGlow() {
+        glBindVertexArray(emptyVao);
+        down.use();
+        glUniform1i(down["uSource"], 0);
+        for (size_t i = 0; i < glow.size(); ++i) {
+            glUniform1i(down["uFirst"], i == 0);
+            fullScreen(glow[i], i == 0 ? resolved.texture : glow[i - 1].texture);
+        }
+        up.use();
+        glUniform1i(up["uSource"], 0);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        for (size_t i = glow.size() - 1; i > 0; --i) fullScreen(glow[i - 1], glow[i].texture);
+        glDisable(GL_BLEND);
+    }
+
+    void drawParticles(const Mat4& viewProj, Vec3 right, Vec3 upwards) {
+        if (dust.empty() && sparks.empty()) return;
+        // See-through things have to be drawn from far to near.
+        const Vec3 eye = camera.position;
+        for (auto* list : {&dust, &sparks})
+            std::sort(list->begin(), list->end(), [&](const ParticleVertex& a, const ParticleVertex& b) {
+                return length(a.position - eye) > length(b.position - eye);
+            });
+        particles.use();
+        glUniformMatrix4fv(particles["uViewProj"], 1, GL_FALSE, viewProj.m);
+        glUniform3f(particles["uRight"], right.x, right.y, right.z);
+        glUniform3f(particles["uUp"], upwards.x, upwards.y, upwards.z);
+        glBindVertexArray(particleVao);
+        glBindBuffer(GL_ARRAY_BUFFER, particleBuffer);
+        const size_t first = dust.size();
+        dust.insert(dust.end(), sparks.begin(), sparks.end());
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(dust.size() * sizeof(ParticleVertex)), dust.data(), GL_STREAM_DRAW);
+        glEnable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        auto run = [&](size_t from, size_t to) {
+            if (from == to) return;
+            const size_t start = from * sizeof(ParticleVertex);
+            attribute(0, 4, sizeof(ParticleVertex), start, true);
+            attribute(1, 4, sizeof(ParticleVertex), start + offsetof(ParticleVertex, color), true);
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(to - from));
+            ++stats.drawCalls;
+        };
+        // Both cover what is behind them. Dust also hides its glow, sparks have their own.
+        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        run(0, first);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        run(first, dust.size());
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
     }
 
     void drawMeshes() {
@@ -427,7 +538,8 @@ void Renderer::destroyTexture(TextureHandle texture) {
 }
 
 void Renderer::reloadChangedShaders() {
-    for (Program* p : {&impl_->scene, &impl_->shadow, &impl_->sky, &impl_->ui, &impl_->lines}) p->reloadIfChanged();
+    for (Program* p : {&impl_->scene, &impl_->shadow, &impl_->sky, &impl_->ui, &impl_->lines, &impl_->particles, &impl_->down,
+                       &impl_->up, &impl_->post}) p->reloadIfChanged();
 }
 
 void Renderer::beginFrame(int width, int height, const Camera& camera, bool toViewport) {
@@ -438,6 +550,8 @@ void Renderer::beginFrame(int width, int height, const Camera& camera, bool toVi
     impl_->lights.clear();
     impl_->uiVertices.clear();
     impl_->lineVertices.clear();
+    impl_->dust.clear();
+    impl_->sparks.clear();
     impl_->stats = {};
 }
 
@@ -462,7 +576,12 @@ void Renderer::boxLines(Vec3 center, Vec3 size, Vec3 color, float alpha, Quat ro
             if (!(i & bit)) line(corner(i), corner(i | bit), color, alpha);
 }
 
-unsigned Renderer::viewportTexture() const { return impl_->viewTexture; }
+void Renderer::particle(Vec3 position, float radius, Vec3 color, float alpha, bool glow) {
+    (glow ? impl_->sparks : impl_->dust).push_back({position, radius, color, alpha});
+    ++impl_->stats.instances;
+}
+
+unsigned Renderer::viewportTexture() const { return impl_->view.texture; }
 
 void Renderer::clearWindow(int width, int height, Vec3 c) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -496,8 +615,10 @@ void Renderer::endFrame() {
     float aspect = float(r.width) / float(std::max(r.height, 1));
     Mat4 viewProj = perspective(cam.fovY, aspect, 0.1f, 300.0f) * lookAt(cam.position, cam.target, {0, 1, 0});
 
+    bool glowing = !r.sparks.empty();
     for (GpuMesh& m : r.meshes) {
         if (m.queue.empty()) continue;
+        for (const Instance& i : m.queue) glowing |= i.emissive > 0;
         std::stable_sort(m.queue.begin(), m.queue.end(),
                          [](const Instance& a, const Instance& b) { return a.texture < b.texture; });
         glBindBuffer(GL_ARRAY_BUFFER, m.instances);
@@ -525,8 +646,8 @@ void Renderer::endFrame() {
     r.drawMeshes();
 
     // 2: the lit scene
-    if (r.toViewport) r.resizeViewport(r.width, r.height);
-    glBindFramebuffer(GL_FRAMEBUFFER, r.toViewport ? r.msFbo : 0);
+    r.resizeTargets(r.width, r.height);
+    glBindFramebuffer(GL_FRAMEBUFFER, r.msFbo);
     glViewport(0, 0, r.width, r.height);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Program& s = r.scene;
@@ -564,6 +685,7 @@ void Renderer::endFrame() {
     Vec3 forward = normalize(cam.target - cam.position), right = normalize(cross(forward, {0, 1, 0}));
     Vec3 up = cross(right, forward);
     float tanY = std::tan(cam.fovY * 0.5f);
+    const Vec3 sideways = right, upwards = up;
     right *= tanY * aspect;
     up *= tanY;
     r.sky.use();
@@ -577,10 +699,13 @@ void Renderer::endFrame() {
     glDepthMask(GL_TRUE);
     ++r.stats.drawCalls;
 
-    // 4: editor lines
+    // 4: particles
+    r.drawParticles(viewProj, sideways, upwards);
+
+    // 5: editor lines
     if (!r.lineVertices.empty()) {
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
         r.lines.use();
         glUniformMatrix4fv(r.lines["uViewProj"], 1, GL_FALSE, viewProj.m);
@@ -594,10 +719,25 @@ void Renderer::endFrame() {
         ++r.stats.drawCalls;
     }
 
-    // 5: hud
+    // 6: the glow, and the finished picture
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, r.msFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r.resolved.fbo);
+    glBlitFramebuffer(0, 0, r.width, r.height, 0, 0, r.width, r.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    if (glowing) r.blurGlow();
+    r.post.use();
+    glUniform1i(r.post["uScene"], 0);
+    glUniform1i(r.post["uGlow"], 1);
+    glUniform1f(r.post["uStrength"], glowing ? kGlowStrength : 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, r.glow[0].texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(r.emptyVao);
+    r.fullScreen({r.toViewport ? r.view.fbo : 0, 0, r.width, r.height}, r.resolved.texture);
+
+    // 7: hud, which should stay crisp
     if (!r.uiVertices.empty()) {
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         r.ui.use();
@@ -612,12 +752,7 @@ void Renderer::endFrame() {
     }
     for (GpuMesh& m : r.meshes) m.queue.clear();
 
-    if (r.toViewport) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, r.msFbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r.viewFbo);
-        glBlitFramebuffer(0, 0, r.width, r.height, 0, 0, r.width, r.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 FrameStats Renderer::stats() const { return impl_->stats; }

@@ -11,6 +11,7 @@ struct Contact {
     float depth = 0;
     bool trigger = false;
     float speed = 0;  // how fast they hit each other
+    Vec3 position;    // where it is deepest
 };
 
 /// Where two shapes touch: up to four points that share a normal.

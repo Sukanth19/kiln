@@ -62,6 +62,7 @@ void ScriptScene::fixedUpdate(Stage&, float dt) {
     level_.moveMovers(dt);
     level_.physics.step(level_.registry, dt);
     scripts_->contacts();
+    level_.moveParticles(dt);
     pressed_.clear();
     mouse_ = {};
 }
@@ -71,6 +72,6 @@ Camera ScriptScene::camera(float alpha) const {
 }
 
 void ScriptScene::render(Stage& stage, float alpha) {
-    renderEntities(stage.renderer, level_.registry, alpha);
+    renderLevel(stage.renderer, level_, alpha);
     scripts_->draw();
 }

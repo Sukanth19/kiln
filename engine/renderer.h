@@ -41,6 +41,8 @@ public:
     /// World space, one pixel wide, hidden by whatever is in front.
     void line(Vec3 a, Vec3 b, Vec3 color, float alpha = 1);
     void boxLines(Vec3 center, Vec3 size, Vec3 color, float alpha = 1, Quat rotation = {});
+    /// A soft disc that faces the camera. Glowing ones shine.
+    void particle(Vec3 position, float radius, Vec3 color, float alpha, bool glow);
     /// Screen space, in pixels from the top left. Text is upper case ascii.
     void rect(float x, float y, float w, float h, Vec3 color, float alpha = 1);
     void text(float x, float y, float pixel, const std::string& s, Vec3 color);

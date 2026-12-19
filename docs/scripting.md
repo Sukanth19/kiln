@@ -24,6 +24,7 @@ Every entity runs its own copy of the script, so its variables are private. The 
 | `self.x` `self.y` `self.z` | position |
 | `self.vx` `self.vy` `self.vz` | velocity, can be set on things with mass |
 | `self.glow` | light of its own |
+| `self.rate` | of an emitter, 0 turns it off |
 | `self.name` `self.kind` | read only |
 | `self.grounded` | stands on something |
 | `self.alive` | false once it is destroyed |
@@ -41,6 +42,7 @@ Every entity runs its own copy of the script, so its variables are private. The 
 | `find(name)` | an entity, or nil |
 | `find_all(name)` | a list |
 | `spawn(kind, x, y, z, {key = value})` | same kinds and keys as in a scene, `{1, 2, 3}` for vectors |
+| `burst(x, y, z, {key = value})` | a puff of particles. Keys: `count` `color` `speed` `size` `life` `gravity`, `direction` with `spread` from 0 to 1, and `glow=true` for sparks |
 | `distance(a, b)` | between two entities |
 | `key(name)` | is it held: `"w"`, `"space"`, `"left"` |
 | `pressed(name)` | went down just now |

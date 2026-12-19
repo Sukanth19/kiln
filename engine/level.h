@@ -1,6 +1,7 @@
 #pragma once
 #include "components.h"
 #include "ecs.h"
+#include "particles.h"
 #include "physics.h"
 #include "scene_file.h"
 #include <string>
@@ -50,6 +51,7 @@ public:
 
     Registry registry;
     Physics physics;
+    Particles particles;
     /// entities[i] was made from line i of the scene.
     std::vector<Entity> entities;
 
@@ -62,6 +64,12 @@ public:
     /// The steps that every simulation needs, in the order to call them.
     void rememberTransforms();  // what rendering blends from
     void moveMovers(float dt);
+    void moveParticles(float dt);  // and lets emitters emit
+
+    /// A little dust where things hit each other, after the physics step.
+    void raiseDust();
+    /// Reads the keys of an emitter. Also used for bursts from scripts.
+    static Burst burstFrom(const EntityDesc& d);
 
     static const std::vector<Kind>& basicKinds();
     static bool takesTexture(const std::string& kind);

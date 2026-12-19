@@ -28,6 +28,7 @@ are centres.
 | `sphere` | `radius`, the look and body keys |
 | `mesh` | `mesh=name` `size=x,y,z` `rotation=x,y,z`, the look keys. No collision |
 | `light` | `color=r,g,b` `strength` `radius` |
+| `emitter` | `rate` `rotation=x,y,z` `color=r,g,b` `glow=1` `spread` `speed` `size` `life` `gravity`: a stream of particles, upwards unless it is turned |
 | `camera` | `look=x,y,z`, where the view starts |
 | `empty` | nothing to see, a place for a script |
 

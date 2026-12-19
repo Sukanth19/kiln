@@ -70,7 +70,8 @@ private:
     float accumulator_ = 0;
 };
 
-/// Draws every entity with a transform and a mesh, and adds the point lights.
-void renderEntities(Renderer& renderer, Registry& registry, float alpha);
+/// Draws every entity with a transform and a mesh, the particles, and adds the
+/// point lights.
+void renderLevel(Renderer& renderer, Level& level, float alpha);
 
 }  // namespace kiln

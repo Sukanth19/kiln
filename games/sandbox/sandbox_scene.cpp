@@ -60,6 +60,8 @@ void SandboxScene::fixedUpdate(Stage& stage, float dt) {
     level_.rememberTransforms();
     level_.moveMovers(dt);
     level_.physics.step(level_.registry, dt);
+    level_.raiseDust();
+    level_.moveParticles(dt);
     // Only the hardest hit of each step, or a falling wall would be noise.
     float hardest = 0;
     for (const Contact& c : level_.physics.contacts())
@@ -70,7 +72,7 @@ void SandboxScene::fixedUpdate(Stage& stage, float dt) {
 Camera SandboxScene::camera(float) const { return {eye_, eye_ + forward()}; }
 
 void SandboxScene::render(Stage& stage, float alpha) {
-    renderEntities(stage.renderer, level_.registry, alpha);
+    renderLevel(stage.renderer, level_, alpha);
     float px = std::max(1.0f, std::floor(float(stage.height()) / 300));
     stage.renderer.text(px * 4, float(stage.height()) - px * 12, px,
                         "WASD FLY   Q E DOWN UP   MOUSE LOOK   SPACE THROW   R RESTART", {1, 1, 1});

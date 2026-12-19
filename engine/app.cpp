@@ -24,18 +24,11 @@ App::App(AppConfig config) : config_(std::move(config)) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
 #endif
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef __EMSCRIPTEN__
     flags |= SDL_WINDOW_FILL_DOCUMENT;
 #endif
     window_ = SDL_CreateWindow(config_.title.c_str(), config_.width, config_.height, flags);
-    if (!window_) {  // some drivers have no multisampling
-        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
-        window_ = SDL_CreateWindow(config_.title.c_str(), config_.width, config_.height, flags);
-    }
     if (!window_) sdlFail("cannot open a window");
     gl_ = SDL_GL_CreateContext(window_);
     if (!gl_) sdlFail("this needs opengl 3.3, or webgl 2 in a browser");

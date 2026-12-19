@@ -25,6 +25,7 @@ It comes with three sample projects:
 - **Play in the editor**, with pause and single steps, also with unsaved changes
 - **Lua scripts** for game logic, written in the editor, see [docs/scripting.md](docs/scripting.md)
 - **Projects** made in the editor and stored as plain text
+- **Particles and glow** for fire, dust and sparks
 - **Textures** from PNG files and **sounds** from WAV files
 - **ECS** with sparse set storage and generational entity handles
 - **Physics** with rolling, tumbling, ramps, friction, bouncing, stacking, triggers and moving platforms
@@ -202,7 +203,7 @@ nothing can push them.
 ### Rendering
 
 Game code only sees `engine/renderer.h`, which has no OpenGL in it. All GL calls
-are in `engine/renderer_gl.cpp`. A frame has up to five passes:
+are in `engine/renderer_gl.cpp`. A frame has up to seven passes:
 
 1. **Shadow.** The scene's depth as seen from the sun, into a 2048 x 2048 map. The map
    follows the camera in whole texels so shadow edges do not shimmer.
@@ -211,8 +212,13 @@ are in `engine/renderer_gl.cpp`. A frame has up to five passes:
    with a single instanced call. Boxes repeat their texture in world units, so it does
    not stretch.
 3. **Sky.** One triangle behind everything, filling the pixels that are still empty.
-4. **Lines.** The grid and outlines of the editor.
-5. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
+4. **Particles.** Soft discs that face the camera, all dust in one call and all sparks in
+   another. Sparks shine, dust covers what is behind it.
+5. **Lines.** The grid and outlines of the editor.
+6. **Glow.** The alpha of every pixel says how much it shines. That part of the picture
+   is halved in size again and again and then added back up, which blurs it in many
+   widths at once. Nothing else changes, so a scene without glow skips the blur.
+7. **HUD.** Coloured rectangles. Text uses a 5x7 pixel font stored in the source.
 
 ### The browser version
 
@@ -279,6 +285,7 @@ engine/            the engine, knows nothing about the games or the editor
   scene_file.*       reads and writes scenes
   project.*          project folders
   script.*           runs lua scripts
+  particles.*        dust and sparks
   mixer.*  audio.*   adds sounds together, plays them
   stage.*            runs a game with a fixed time step
   renderer.h         what to draw

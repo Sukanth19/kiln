@@ -10,6 +10,7 @@ function update(dt)
     if pressed("space") and self.grounded then
       self.vy = jump
       sound("jump", 0.6)
+      burst(self.x, self.y - 0.4, self.z, {count = 8, speed = 1.5, gravity = -0.5})
     end
   end
   camera(self.x * 0.6, 10, self.z * 0.6 + 11, self.x * 0.8, 0, self.z * 0.8)

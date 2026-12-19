@@ -345,8 +345,10 @@ void Physics::step(Registry& registry, float dt) {
             if (a.min.y >= b.max.y || b.min.y >= a.max.y || a.min.z >= b.max.z || b.min.z >= a.max.z) continue;
             Manifold m;
             if (!collide(*a.transform, *a.collider, *b.transform, *b.collider, m)) continue;
-            Contact hit{a.entity, b.entity, m.normal, 0, a.collider->trigger || b.collider->trigger, 0};
-            for (int k = 0; k < m.count; ++k) hit.depth = std::max(hit.depth, m.points[k].depth);
+            Contact hit{a.entity, b.entity, m.normal, 0, a.collider->trigger || b.collider->trigger, 0,
+                        m.points[0].position};
+            for (int k = 0; k < m.count; ++k)
+                if (m.points[k].depth > hit.depth) hit.depth = m.points[k].depth, hit.position = m.points[k].position;
             if (hit.trigger) {
                 Vec3 v = (b.rigid ? b.rigid->velocity : Vec3{}) - (a.rigid ? a.rigid->velocity : Vec3{});
                 hit.speed = std::max(-dot(v, m.normal), 0.0f);

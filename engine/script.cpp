@@ -95,6 +95,7 @@ struct ScriptHost::Impl {
         if (body && key.size() == 2 && key[0] == 'v' && key[1] >= 'x' && key[1] <= 'z')
             return &body->velocity[key[1] - 'x'];
         if (MeshRenderer* m = r.tryGet<MeshRenderer>(e); m && key == "glow") return &m->material.emissive;
+        if (Emitter* emitter = r.tryGet<Emitter>(e); emitter && key == "rate") return &emitter->rate;
         return nullptr;
     }
 
@@ -221,35 +222,39 @@ struct ScriptHost::Impl {
         return 1;
     }
 
-    /// spawn(kind, x, y, z, {key = value}). Lists of three numbers are vectors.
+    /// Reads {key = value} into a description. Lists of three numbers are vectors.
+    static void readKeys(lua_State* state, int table, EntityDesc& d) {
+        if (lua_isnoneornil(state, table)) return;
+        luaL_checktype(state, table, LUA_TTABLE);
+        lua_pushnil(state);
+        while (lua_next(state, table)) {
+            if (lua_type(state, -2) != LUA_TSTRING) luaL_error(state, "the keys have to be names");
+            std::string key = lua_tostring(state, -2), value;
+            if (lua_istable(state, -1)) {
+                for (int i = 1; i <= 3; ++i) {
+                    lua_rawgeti(state, -1, i);
+                    if (!lua_isnumber(state, -1)) luaL_error(state, "%s needs three numbers", key.c_str());
+                    value += (i > 1 ? "," : "") + formatNumber(float(lua_tonumber(state, -1)));
+                    lua_pop(state, 1);
+                }
+            } else if (lua_isboolean(state, -1)) {
+                value = lua_toboolean(state, -1) ? "1" : "";
+            } else {
+                value = luaL_checkstring(state, -1);
+            }
+            if (!value.empty()) d.set(key, value);
+            lua_pop(state, 1);
+        }
+    }
+
+    /// spawn(kind, x, y, z, {key = value})
     static int spawn(lua_State* state) {
         Impl& host = of(state);
         if (host.level.registry.count() >= kMaxEntities) return luaL_error(state, "too many entities");
         EntityDesc d;
         d.kind = luaL_checkstring(state, 1);
         d.position = {number(state, 2), number(state, 3), number(state, 4)};
-        if (!lua_isnoneornil(state, 5)) {
-            luaL_checktype(state, 5, LUA_TTABLE);
-            lua_pushnil(state);
-            while (lua_next(state, 5)) {
-                if (lua_type(state, -2) != LUA_TSTRING) return luaL_error(state, "keys for spawn have to be names");
-                std::string key = lua_tostring(state, -2), value;
-                if (lua_istable(state, -1)) {
-                    for (int i = 1; i <= 3; ++i) {
-                        lua_rawgeti(state, -1, i);
-                        if (!lua_isnumber(state, -1)) return luaL_error(state, "%s needs three numbers", key.c_str());
-                        value += (i > 1 ? "," : "") + formatNumber(float(lua_tonumber(state, -1)));
-                        lua_pop(state, 1);
-                    }
-                } else if (lua_isboolean(state, -1)) {
-                    value = lua_toboolean(state, -1) ? "1" : "";
-                } else {
-                    value = luaL_checkstring(state, -1);
-                }
-                if (!value.empty()) d.set(key, value);
-                lua_pop(state, 1);
-            }
-        }
+        readKeys(state, 5, d);
         std::string problem;
         Entity e;
         try {
@@ -261,6 +266,21 @@ struct ScriptHost::Impl {
         if (!problem.empty()) return luaL_error(state, "cannot spawn %s: %s", d.kind.c_str(), problem.c_str());
         pushEntity(state, e);
         return 1;
+    }
+
+    /// burst(x, y, z, {key = value}): a puff of particles.
+    static int burst(lua_State* state) {
+        const Vec3 at{number(state, 1), number(state, 2), number(state, 3)};
+        EntityDesc d;
+        readKeys(state, 4, d);
+        std::string problem;
+        try {
+            of(state).level.particles.emit(at, Level::burstFrom(d));
+        } catch (const std::runtime_error& error) {
+            problem = error.what();
+        }
+        if (!problem.empty()) return luaL_error(state, "burst: %s", problem.c_str());
+        return 0;
     }
 
     static int distance(lua_State* state) {
@@ -346,7 +366,7 @@ struct ScriptHost::Impl {
             lua_pushnil(state);
             lua_setglobal(state, name);
         }
-        const luaL_Reg globals[] = {{"find", find}, {"find_all", findAll}, {"spawn", spawn}, {"distance", distance},
+        const luaL_Reg globals[] = {{"find", find}, {"find_all", findAll}, {"spawn", spawn}, {"burst", burst}, {"distance", distance},
                                     {"key", key}, {"pressed", pressed}, {"mouse", mouse}, {"camera", camera},
                                     {"text", text}, {"sound", sound}, {"scene", scene}, {"restart", restart},
                                     {"time", now}, {"print", print}};

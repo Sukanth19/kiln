@@ -59,6 +59,16 @@ const std::vector<Kind>& Level::basicKinds() {
              {{"color", T::Color, "1,0.9,0.7", ""},
               {"strength", T::Number, "1", "multiplies the colour"},
               {"radius", T::Number, "8", "how far it reaches", 0.1f}}},
+            {"emitter", "a stream of particles: fire, smoke, sparks",
+             {{"rate", T::Number, "30", "particles per second"},
+              rotationField(),
+              {"color", T::Color, "0.9,0.9,0.9", ""},
+              {"glow", T::Flag, "", "they shine, like sparks"},
+              {"spread", T::Number, "0.3", "0 all go one way, 1 in every direction"},
+              {"speed", T::Number, "3", "units per second"},
+              {"size", T::Number, "0.12", "radius", 0.01f},
+              {"life", T::Number, "0.8", "seconds", 0.05f},
+              {"gravity", T::Number, "6", "0 floats, less than 0 rises", -100}}},
             {"camera", "where the view starts when playing",
              {{"look", T::Vec3, "0,0,0", "the point it looks at"}}},
             {"empty", "nothing to see, a place for a script", {}},
@@ -141,12 +151,56 @@ bool Level::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
     } else if (d.kind == "light") {
         registry.add(e, Transform::at(d.position));
         registry.add(e, PointLight{d.vec3("color", {1, 0.9f, 0.7f}) * d.number("strength", 1), d.number("radius", 8)});
+    } else if (d.kind == "emitter") {
+        Emitter emitter{burstFrom(d), std::max(d.number("rate", 30), 0.0f), 0};
+        emitter.burst.spread = std::clamp(d.number("spread", 0.3f), 0.0f, 1.0f);
+        emitter.burst.count = 1;
+        registry.add(e, emitter);
     } else if (d.kind == "camera") {
         d.vec3("look", {});  // only checks it
     } else if (d.kind != "empty") {
         return false;
     }
     return true;
+}
+
+Burst Level::burstFrom(const EntityDesc& d) {
+    Burst b;
+    b.count = int(std::clamp(d.number("count", 16), 0.0f, 500.0f));
+    b.color = d.vec3("color", b.color);
+    b.direction = d.vec3("direction", b.direction);
+    b.spread = std::clamp(d.number("spread", b.spread), 0.0f, 1.0f);
+    b.speed = d.number("speed", b.speed);
+    b.size = std::clamp(d.number("size", b.size), 0.0f, 10.0f);
+    b.life = std::clamp(d.number("life", b.life), 0.01f, 30.0f);
+    b.gravity = d.number("gravity", b.gravity);
+    b.glow = d.number("glow", 0) > 0;
+    return b;
+}
+
+void Level::moveParticles(float dt) {
+    particles.update(dt);
+    registry.each<Transform, Emitter>([&](Entity, Transform& t, Emitter& e) {
+        Burst burst = e.burst;
+        burst.direction = rotate(t.rotation, {0, 1, 0});
+        e.due = std::min(e.due + std::max(e.rate, 0.0f) * dt, 100.0f);
+        for (; e.due >= 1; e.due -= 1) particles.emit(t.position, burst);
+    });
+}
+
+void Level::raiseDust() {
+    int left = 8;  // a falling wall has many contacts
+    for (const Contact& c : physics.contacts()) {
+        if (c.trigger || c.speed < 3 || left-- <= 0) continue;
+        Burst dust;
+        dust.count = std::min(int(c.speed), 10);
+        dust.color = {0.80f, 0.78f, 0.74f};
+        dust.speed = std::min(0.8f + c.speed * 0.15f, 3.0f);
+        dust.size = 0.16f;
+        dust.life = 0.7f;
+        dust.gravity = -0.5f;
+        particles.emit(c.position, dust);
+    }
 }
 
 void Level::rememberTransforms() {

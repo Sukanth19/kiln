@@ -10,6 +10,17 @@ constexpr float kAcceleration = 24.0f;
 constexpr float kAirControl = 0.4f;
 constexpr float kJumpSpeed = 8.0f;
 constexpr float kForgiveness = 0.1f;  // late or early jump presses still count
+
+Burst sparks(Vec3 color, int count, float speed = 4) {
+    Burst b;
+    b.count = count;
+    b.color = color;
+    b.speed = speed;
+    b.size = 0.11f;
+    b.life = 0.9f;
+    b.glow = true;
+    return b;
+}
 }  // namespace
 
 const std::vector<Kind>& World::kinds() {
@@ -108,6 +119,7 @@ bool World::spawn(Entity e, const EntityDesc& d, AssetSource& assets) {
 void World::respawn() {
     ++falls;
     noises.push_back({"lose"});
+    particles.emit(spawnPoint_, sparks({1, 0.45f, 0.15f}, 20));
     registry.get<Transform>(player).teleport(spawnPoint_);
     RigidBody& body = registry.get<RigidBody>(player);
     body.velocity = body.angularVelocity = {};
@@ -152,13 +164,17 @@ void World::handleContacts() {
             if (away.y > 0.6f) grounded = true;
             if (c.speed > 2) noises.push_back({"hit", std::min(c.speed / 12, 1.0f)});
         } else if (registry.has<Gem>(other)) {
+            particles.emit(registry.get<Transform>(other).position, sparks({0.15f, 0.9f, 0.8f}, 24));
             registry.destroy(other);
             --gemsLeft;
             noises.push_back({"coin", 0.7f});
         } else if (registry.has<Hazard>(other)) {
             dead = true;
         } else if (registry.has<Goal>(other) && gemsLeft == 0) {
-            if (!won) noises.push_back({"win"});
+            if (!won) {
+                noises.push_back({"win"});
+                particles.emit(registry.get<Transform>(goal).position, sparks({1, 0.75f, 0.2f}, 120, 9));
+            }
             won = true;
         }
     }
@@ -172,7 +188,9 @@ void World::step(const PlayerInput& input, float dt) {
     moveMovers(dt);
     movePlayer(won ? PlayerInput{} : input, dt);
     physics.step(registry, dt);
+    raiseDust();
     handleContacts();
+    moveParticles(dt);
 
     registry.each<Transform, Gem>([&](Entity, Transform& t, Gem&) {
         t.rotation = normalize(Quat::axisAngle({0, 1, 0}, 2 * dt) * t.rotation);

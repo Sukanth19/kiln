@@ -45,7 +45,8 @@ void Stage::render(int width, int height, bool toViewport) {
     renderer.endFrame();
 }
 
-void renderEntities(Renderer& renderer, Registry& registry, float alpha) {
+void renderLevel(Renderer& renderer, Level& level, float alpha) {
+    Registry& registry = level.registry;
     registry.each<Transform, MeshRenderer>([&](Entity, Transform& t, MeshRenderer& m) {
         renderer.draw(m.mesh, compose(lerp(t.prevPosition, t.position, alpha),
                                       nlerp(t.prevRotation, t.rotation, alpha), t.scale), m.material);
@@ -53,6 +54,11 @@ void renderEntities(Renderer& renderer, Registry& registry, float alpha) {
     registry.each<Transform, PointLight>([&](Entity, Transform& t, PointLight& l) {
         renderer.light(lerp(t.prevPosition, t.position, alpha), l);
     });
+    for (const Particle& p : level.particles.all()) {
+        const float left = 1 - p.age / p.life;
+        if (p.glow) renderer.particle(p.position, p.size * left, p.color, left, true);
+        else renderer.particle(p.position, p.size * (2 - left), p.color, 0.45f * left, false);  // thins out
+    }
 }
 
 }  // namespace kiln

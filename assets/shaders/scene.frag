@@ -65,5 +65,5 @@ void main() {
 
     float fog = 1.0 - exp(-pow(distance(uCamera, vWorld) * 0.012, 2.0));
     color = mix(color, vec3(0.40, 0.52, 0.70), fog);
-    oColor = vec4(pow(color / (1.0 + color * 0.25), vec3(1.0 / 2.2)), 1.0);
+    oColor = vec4(pow(color / (1.0 + color * 0.25), vec3(1.0 / 2.2)), min(vColorEmissive.a, 1.0) * (1.0 - fog));  // alpha: how much it glows
 }

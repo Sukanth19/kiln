@@ -1,8 +1,13 @@
 #include "bot.h"
+#include "document.h"
+#include "game_type.h"
 #include "input.h"
 #include "mesh_data.h"
+#include "project.h"
 #include "world.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 
 using namespace kiln;
@@ -194,9 +199,88 @@ static void testInput() {
     CHECK(!input.held("left"));
 }
 
+static MeshHandle noMesh(const std::string&) { return 0; }
+
+static void testRoundTrip() {
+    const std::string text = "# top\n\nbox 1 -0.5 2.25 size=4,5,6 color=1,0,0  # note\n\n# two\ngem 0 0 0\n";
+    std::istringstream in(text);
+    auto scene = parseScene(in);
+    std::ostringstream out;
+    writeScene(out, scene);
+    CHECK(out.str() == text);
+    CHECK(formatNumber(-0.0001f) == "0" && formatNumber(100) == "100" && formatNumber(1.12345f) == "1.123");
+}
+
+static void testDocument(const std::string& folder) {
+    const std::string path = folder + "/doc.scene";
+    std::ofstream(path) << "box 0 0 0\nbox 1 0 0 mass=1\n";
+    Document doc;
+    doc.open(path);
+    CHECK(!doc.dirty() && doc.entities().size() == 2 && !doc.canUndo());
+    doc.select(1);
+    for (int i = 1; i <= 5; ++i) doc.edit()->position.y = float(i);  // one drag
+    doc.endEdit();
+    CHECK(doc.dirty() && doc.selection()->position.y == 5);
+    doc.undo();
+    CHECK(!doc.dirty() && !doc.canUndo() && doc.canRedo());
+    doc.redo();
+    doc.duplicate();
+    CHECK(doc.entities().size() == 3 && doc.selected() == 2 && doc.selection()->position.x == 2);
+    doc.beginEdit();
+    doc.endEdit();  // nothing changed, so nothing to undo
+    doc.undo();
+    CHECK(doc.entities().size() == 2 && doc.selection() == nullptr);
+    doc.save();
+    CHECK(!doc.dirty() && loadScene(path) == doc.entities());
+    auto good = doc.entities();
+    doc.select(0);
+    doc.add({"bad", {}, {}, "", "", 0});
+    doc.reject(good);
+    CHECK(doc.entities() == good && !doc.dirty() && doc.selected() == 0);
+    doc.undo();
+    CHECK(doc.entities()[1].position.y == 0);
+    doc.select(0);
+    doc.removeSelected();
+    CHECK(doc.entities().size() == 1 && doc.entities()[0].has("mass"));
+}
+
+static void testProjects(const std::string& folder) {
+    for (const auto& type : gameTypes()) {
+        Project made = Project::create(folder, "my-" + type->id(), type->id(), type->starterScene());
+        Project p = Project::load(made.folder);
+        CHECK(p.name == made.name && p.game == type->id() && p.scenes() == std::vector<std::string>{"main"});
+        auto level = type->load(loadScene(p.scenePath("main")), noMesh);
+        CHECK(level->registry.count() > 0 && level->entities.size() == level->registry.count());
+        CHECK(!errorOf([&] { Project::create(folder, p.name, type->id(), ""); }).empty());  // taken
+        // Every key that the inspector offers has to load with its default.
+        std::vector<Kind> kinds = type->kinds();
+        for (const Kind& k : Level::basicKinds()) kinds.push_back(k);
+        for (const Kind& k : kinds) {
+            EntityDesc d;
+            d.kind = k.name;
+            for (const Field& f : k.fields)
+                d.set(f.key, !f.fallback.empty() ? f.fallback : f.type == Field::Type::Vec3 ? "1,2,3" : "1");
+            CHECK(errorOf([&] { type->load({d}, noMesh); }) == "");
+        }
+        EntityDesc unknown;
+        unknown.kind = "nonsense";
+        CHECK(!errorOf([&] { type->load({unknown}, noMesh); }).empty());
+    }
+    CHECK(!errorOf([&] { Project::create(folder, "../escape", "sandbox", ""); }).empty());
+    std::filesystem::create_directories(folder + "/broken");
+    std::ofstream(folder + "/broken/project.kiln") << "what is this\n";
+    std::vector<std::string> problems;
+    CHECK(Project::list(folder, problems).size() == gameTypes().size() && problems.size() == 1);
+    problems.clear();
+    for (const Project& p : Project::list(KILN_PROJECTS_DIR, problems))
+        for (const std::string& scene : p.scenes())
+            CHECK(errorOf([&] { findGameType(p.game)->load(loadScene(p.scenePath(scene)), noMesh); }) == "");
+    CHECK(problems.empty());
+}
+
 static void testLevels() {
     for (int level = 1; level <= 3; ++level) {
-        auto scene = loadScene(KILN_ASSET_DIR "/levels/level" + std::to_string(level) + ".scene");
+        auto scene = loadScene(KILN_PROJECTS_DIR "/marble/scenes/level" + std::to_string(level) + ".scene");
         World world(scene, [](const std::string&) { return MeshHandle{0}; });
         Bot bot;
         while (!world.won && world.time < 120) world.step(bot.think(world), 1.0f / 120);
@@ -214,6 +298,13 @@ int main() {
     testPhysics();
     testFiles();
     testInput();
+    testRoundTrip();
+    const auto folder = std::filesystem::temp_directory_path() / ("kiln-tests-" + std::to_string(SDL_GetTicksNS()) +
+                                                                  "-" + std::to_string(SDL_GetCurrentThreadID()));
+    std::filesystem::create_directories(folder);
+    testDocument(folder.string());
+    testProjects(folder.string());
+    std::filesystem::remove_all(folder);
     testLevels();
     std::puts(failures ? "FAILED" : "all tests passed");
     return failures != 0;

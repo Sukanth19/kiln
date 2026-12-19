@@ -1,0 +1,136 @@
+#include "level.h"
+#include <stdexcept>
+
+namespace kiln {
+
+const std::vector<Field>& Level::moverFields() {
+    using T = Field::Type;
+    static const std::vector<Field> fields = {
+        {"to", T::Vec3, "", "moves back and forth between its position and this point"},
+        {"speed", T::Number, "3", "units per second while moving"},
+        {"pause", T::Number, "1.5", "seconds of rest at each end"},
+    };
+    return fields;
+}
+
+const std::vector<Kind>& Level::basicKinds() {
+    using T = Field::Type;
+    static const std::vector<Kind> kinds = [] {
+        const std::vector<Field> look = {
+            {"color", T::Color, "0.7,0.7,0.75", "surface colour"},
+            {"roughness", T::Number, "0.7", "0 is shiny, 1 is matte"},
+            {"glow", T::Number, "0", "light of its own"},
+        };
+        const std::vector<Field> body = {
+            {"mass", T::Number, "0", "0 never moves, anything else falls and can be pushed"},
+            {"friction", T::Number, "0.6", "grip, for things with mass"},
+            {"bounce", T::Number, "0", "0 is dead, 1 loses no speed"},
+        };
+        auto join = [](std::vector<Field> a, const std::vector<Field>& b) {
+            a.insert(a.end(), b.begin(), b.end());
+            return a;
+        };
+        return std::vector<Kind>{
+            {"box", "solid box, static unless it has mass",
+             join(join(join({{"size", T::Vec3, "1,1,1", "width, height, depth"}}, look), body), moverFields())},
+            {"sphere", "solid ball, static unless it has mass",
+             join(join({{"radius", T::Number, "0.5", "", 0.05f}}, look), body)},
+            {"mesh", "a model from the meshes folder, without collision",
+             join({{"mesh", T::Mesh, "cube", "file name without .obj"}, {"size", T::Vec3, "1,1,1", "scale"}}, look)},
+            {"light", "point light",
+             {{"color", T::Color, "1,0.9,0.7", ""},
+              {"strength", T::Number, "1", "multiplies the colour"},
+              {"radius", T::Number, "8", "how far it reaches", 0.1f}}},
+            {"camera", "where the view starts when playing",
+             {{"look", T::Vec3, "0,0,0", "the point it looks at"}}},
+        };
+    }();
+    return kinds;
+}
+
+void Level::populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) {
+    for (const EntityDesc& d : scene) {
+        Entity e = registry.create();
+        entities.push_back(e);
+        if (!spawn(e, d, mesh))
+            throw std::runtime_error("line " + std::to_string(d.line) + ": unknown kind '" + d.kind + "'");
+        if (!registry.has<Transform>(e)) registry.add(e, Transform::at(d.position));
+    }
+}
+
+bool Level::addMover(Entity e, const EntityDesc& d) {
+    if (!d.has("to")) return false;
+    registry.add(e, Mover{d.position, d.vec3("to", {}), d.number("speed", 3), d.number("pause", 1.5f), 0});
+    RigidBody body;
+    body.inverseMass = 0;
+    registry.add(e, body);
+    return true;
+}
+
+bool Level::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
+    Material material{d.vec3("color", {0.7f, 0.7f, 0.75f}), d.number("roughness", 0.7f), d.number("glow", 0), 0};
+    const float mass = d.number("mass", 0);
+    auto addBody = [&] {
+        if (mass <= 0) return;
+        RigidBody body;
+        body.inverseMass = 1 / mass;
+        body.friction = d.number("friction", 0.6f);
+        body.restitution = d.number("bounce", 0);
+        registry.add(e, body);
+    };
+
+    if (d.kind == "box") {
+        Vec3 size = d.vec3("size", {1, 1, 1});
+        if (mass <= 0) material.grid = 0.18f;
+        registry.add(e, Transform::at(d.position, size));
+        registry.add(e, Collider::box(size));
+        registry.add(e, MeshRenderer{mesh("cube"), material});
+        if (!addMover(e, d)) addBody();
+    } else if (d.kind == "sphere") {
+        float radius = d.number("radius", 0.5f);
+        if (mass > 0) material.grid = -1;  // a stripe, so you can see it roll
+        registry.add(e, Transform::at(d.position, Vec3{2, 2, 2} * radius));
+        registry.add(e, Collider::sphere(radius));
+        registry.add(e, MeshRenderer{mesh("sphere"), material});
+        addBody();
+    } else if (d.kind == "mesh") {
+        const std::string* name = d.find("mesh");
+        registry.add(e, Transform::at(d.position, d.vec3("size", {1, 1, 1})));
+        registry.add(e, MeshRenderer{mesh(name ? *name : "cube"), material});
+    } else if (d.kind == "light") {
+        registry.add(e, Transform::at(d.position));
+        registry.add(e, PointLight{d.vec3("color", {1, 0.9f, 0.7f}) * d.number("strength", 1), d.number("radius", 8)});
+    } else if (d.kind == "camera") {
+        d.vec3("look", {});  // only checks it
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void Level::rememberTransforms() {
+    registry.each<Transform>([](Entity, Transform& t) {
+        t.prevPosition = t.position;
+        t.prevRotation = t.rotation;
+    });
+}
+
+void Level::moveMovers(float dt) {
+    registry.each<Transform, RigidBody, Mover>([&](Entity, Transform& t, RigidBody& b, Mover& m) {
+        b.velocity = {};
+        if (m.rest > 0) {
+            m.rest -= dt;
+            return;
+        }
+        Vec3 d = m.to - t.position;
+        float distance = length(d);
+        if (distance < 1e-3f) {
+            std::swap(m.from, m.to);
+            m.rest = m.pause;
+        } else {
+            b.velocity = d * (std::min(m.speed, distance / dt) / distance);
+        }
+    });
+}
+
+}  // namespace kiln

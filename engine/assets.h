@@ -5,13 +5,15 @@
 
 namespace kiln {
 
-/// Loads each mesh once and hands out the same handle afterwards.
+/// The files of one project. Loads each mesh once and hands out the same handle afterwards.
 class Assets {
 public:
     Assets(std::string root, Renderer& renderer);
+    ~Assets();
+    Assets(const Assets&) = delete;
+    Assets& operator=(const Assets&) = delete;
     /// "cube" and "sphere" are built in, other names load meshes/<name>.obj.
     MeshHandle mesh(const std::string& name);
-    std::string path(const std::string& relative) const { return root_ + "/" + relative; }
 
 private:
     std::string root_;

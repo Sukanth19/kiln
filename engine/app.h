@@ -1,8 +1,6 @@
 #pragma once
-#include "assets.h"
-#include "ecs.h"
-#include "input.h"
 #include "renderer.h"
+#include <SDL3/SDL.h>
 #include <memory>
 #include <string>
 
@@ -10,21 +8,21 @@ namespace kiln {
 
 class App;
 
-/// One screen of a game: a menu, a level.
-class Scene {
+/// What runs in the window: the editor, or a game on its own.
+class Client {
 public:
-    virtual ~Scene() = default;
-    virtual void enter(App&) {}
-    virtual void update(App&, float /*dt*/) {}       // once per frame: input, camera
-    virtual void fixedUpdate(App&, float /*dt*/) {}  // at a constant rate: simulation
-    /// alpha is how far we are between the last two fixed updates, 0 to 1.
-    virtual void render(App&, float alpha) = 0;
-    virtual Camera camera(float alpha) const = 0;
+    virtual ~Client() = default;
+    virtual void event(App&, const SDL_Event&) {}
+    /// Updates and draws one frame.
+    virtual void frame(App&, float dt) = 0;
+    /// The window wants to close. Return false to stay open, for example to
+    /// ask about unsaved work first.
+    virtual bool mayClose(App&) { return true; }
 };
 
 struct AppConfig {
     std::string title = "kiln";
-    std::string assetRoot;
+    std::string shaderDir;
     int width = 1280, height = 720;
     // Render this many frames at a fixed 60 fps with no window, save the last
     // one as a bmp, and quit.
@@ -32,24 +30,22 @@ struct AppConfig {
     std::string capturePath;
 };
 
+/// The window, the opengl context and the main loop.
 class App {
 public:
-    static constexpr float kFixedStep = 1.0f / 120.0f;
-
     explicit App(AppConfig config);
     ~App();
     App(const App&) = delete;
     App& operator=(const App&) = delete;
 
-    void run(std::unique_ptr<Scene> first);
-    /// Takes effect at the start of the next frame, so it is safe from a scene.
-    void setScene(std::unique_ptr<Scene> next) { next_ = std::move(next); }
+    void run(Client& client);
     void quit() { running_ = false; }
     void captureMouse(bool on);
 
-    Input input;
     Renderer& renderer() { return *renderer_; }
-    Assets& assets() { return *assets_; }
+    SDL_Window* window() { return window_; }
+    SDL_GLContext context() { return gl_; }
+    bool capturing() const { return config_.captureFrames > 0; }
     int width() const { return width_; }
     int height() const { return height_; }
     float fps() const { return fps_; }
@@ -61,14 +57,9 @@ private:
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
     std::unique_ptr<Renderer> renderer_;
-    std::unique_ptr<Assets> assets_;
-    std::unique_ptr<Scene> scene_, next_;
-    bool running_ = true;
+    bool running_ = true, mouseCaptured_ = false;
     int width_ = 0, height_ = 0;
     float fps_ = 0;
 };
-
-/// Draws every entity with a transform and a mesh, and adds the point lights.
-void renderEntities(Renderer& renderer, Registry& registry, float alpha);
 
 }  // namespace kiln

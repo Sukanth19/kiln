@@ -12,6 +12,8 @@ bool Input::any(const std::string& action, const bool (&keys)[SDL_SCANCODE_COUNT
 bool Input::held(const std::string& action) const { return any(action, down_); }
 bool Input::pressed(const std::string& action) const { return any(action, pressed_); }
 
+void Input::releaseAll() { std::fill(std::begin(down_), std::end(down_), false); }
+
 void Input::beginFrame() {
     std::fill(std::begin(pressed_), std::end(pressed_), false);
     mouseDx_ = mouseDy_ = 0;
@@ -26,7 +28,7 @@ void Input::handle(const SDL_Event& e) {
         mouseDx_ += e.motion.xrel;
         mouseDy_ += e.motion.yrel;
     } else if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-        std::fill(std::begin(down_), std::end(down_), false);  // the key up goes elsewhere
+        releaseAll();  // the key up goes elsewhere
     }
 }
 

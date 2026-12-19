@@ -1,0 +1,294 @@
+#include "editor.h"
+#include "imgui.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_sdl3.h"
+#include <cstdio>
+#include <filesystem>
+#include <stdexcept>
+
+using namespace kiln;
+
+std::vector<Editor::LogLine>& editorLog() {
+    static std::vector<Editor::LogLine> lines;
+    return lines;
+}
+
+namespace {
+
+void SDLCALL logToConsole(void*, int, SDL_LogPriority priority, const char* message) {
+    auto& lines = editorLog();
+    if (lines.size() > 1000) lines.erase(lines.begin(), lines.begin() + 500);
+    lines.push_back({priority >= SDL_LOG_PRIORITY_WARN, message});
+    std::fprintf(stderr, "%s\n", message);
+}
+
+void applyStyle(float scale) {
+    ImGuiStyle& s = ImGui::GetStyle();
+    s = ImGuiStyle();
+    ImGui::StyleColorsDark(&s);
+    s.WindowRounding = s.ChildRounding = s.PopupRounding = 6;
+    s.FrameRounding = s.GrabRounding = s.TabRounding = 4;
+    s.WindowPadding = {10, 10};
+    s.FramePadding = {8, 5};
+    s.ItemSpacing = {8, 6};
+    s.WindowBorderSize = s.PopupBorderSize = 1;
+    s.TabBarOverlineSize = 2;
+    s.WindowMenuButtonPosition = ImGuiDir_None;
+    s.DockingSeparatorSize = 3;
+
+    auto set = [&](ImGuiCol slot, float r, float g, float b, float a = 1) { s.Colors[slot] = {r, g, b, a}; };
+    set(ImGuiCol_Text, 0.90f, 0.89f, 0.87f);
+    set(ImGuiCol_TextDisabled, 0.56f, 0.54f, 0.52f);
+    set(ImGuiCol_WindowBg, 0.105f, 0.10f, 0.10f);
+    set(ImGuiCol_PopupBg, 0.13f, 0.125f, 0.125f);
+    set(ImGuiCol_MenuBarBg, 0.075f, 0.07f, 0.07f);
+    set(ImGuiCol_Border, 0.22f, 0.21f, 0.20f);
+    set(ImGuiCol_FrameBg, 0.17f, 0.165f, 0.16f);
+    set(ImGuiCol_FrameBgHovered, 0.23f, 0.22f, 0.21f);
+    set(ImGuiCol_FrameBgActive, 0.28f, 0.26f, 0.24f);
+    set(ImGuiCol_TitleBg, 0.075f, 0.07f, 0.07f);
+    set(ImGuiCol_TitleBgActive, 0.075f, 0.07f, 0.07f);
+    set(ImGuiCol_Button, 0.21f, 0.20f, 0.19f);
+    set(ImGuiCol_ButtonHovered, 0.30f, 0.28f, 0.26f);
+    set(ImGuiCol_ButtonActive, 0.85f, 0.38f, 0.14f);
+    set(ImGuiCol_Header, 0.85f, 0.38f, 0.14f, 0.35f);
+    set(ImGuiCol_HeaderHovered, 0.85f, 0.38f, 0.14f, 0.22f);
+    set(ImGuiCol_HeaderActive, 0.85f, 0.38f, 0.14f, 0.50f);
+    set(ImGuiCol_CheckMark, 1.0f, 0.52f, 0.22f);
+    set(ImGuiCol_SliderGrab, 1.0f, 0.52f, 0.22f);
+    set(ImGuiCol_Separator, 0.22f, 0.21f, 0.20f);
+    set(ImGuiCol_SeparatorHovered, 0.85f, 0.38f, 0.14f);
+    set(ImGuiCol_SeparatorActive, 1.0f, 0.52f, 0.22f);
+    set(ImGuiCol_Tab, 0.075f, 0.07f, 0.07f);
+    set(ImGuiCol_TabHovered, 0.30f, 0.20f, 0.15f);
+    set(ImGuiCol_TabSelected, 0.105f, 0.10f, 0.10f);
+    set(ImGuiCol_TabSelectedOverline, 1.0f, 0.52f, 0.22f);
+    set(ImGuiCol_TabDimmed, 0.075f, 0.07f, 0.07f);
+    set(ImGuiCol_TabDimmedSelected, 0.105f, 0.10f, 0.10f);
+    set(ImGuiCol_TabDimmedSelectedOverline, 0.35f, 0.30f, 0.27f);
+    set(ImGuiCol_DockingPreview, 1.0f, 0.52f, 0.22f, 0.5f);
+    set(ImGuiCol_TextSelectedBg, 0.85f, 0.38f, 0.14f, 0.45f);
+    s.ScaleAllSizes(scale);
+    s.FontScaleDpi = scale;
+}
+
+}  // namespace
+
+Editor::Editor(App& app, std::string projectsFolder, const Project* project)
+    : app_(app), projectsFolder_(std::move(projectsFolder)) {
+    SDL_SetLogOutputFunction(logToConsole, nullptr);
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+    io.IniFilename = nullptr;
+    if (!app.capturing())  // captures always use the default layout
+        if (char* folder = SDL_GetPrefPath("kiln", "editor")) {
+            layoutFile_ = std::string(folder) + "layout.ini";
+            SDL_free(folder);
+            io.IniFilename = layoutFile_.c_str();
+        }
+    if (!std::filesystem::exists(KILN_FONT) || !io.Fonts->AddFontFromFileTTF(KILN_FONT, 16)) io.Fonts->AddFontDefault();
+    float scale = SDL_GetWindowDisplayScale(app.window()) / std::max(SDL_GetWindowPixelDensity(app.window()), 0.1f);
+    applyStyle(scale > 0 ? scale : 1);
+    ImGui_ImplSDL3_InitForOpenGL(app.window(), app.context());
+    ImGui_ImplOpenGL3_Init("#version 330 core");
+
+    refreshProjects();
+    if (project) openProject(*project);
+}
+
+Editor::~Editor() {
+    player_.reset();
+    session_.reset();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_SetLogOutputFunction(SDL_GetDefaultLogOutputFunction(), nullptr);
+}
+
+bool Editor::attempt(const std::function<void()>& action) {
+    try {
+        action();
+        return true;
+    } catch (const std::exception& e) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", e.what());
+        return false;
+    }
+}
+
+void Editor::refreshProjects() {
+    std::vector<std::string> problems;
+    projects_ = Project::list(projectsFolder_, problems);
+    for (const std::string& p : problems) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", p.c_str());
+}
+
+void Editor::openProject(const Project& project) {
+    attempt([&] {
+        const GameType* type = findGameType(project.game);
+        if (!type) throw std::runtime_error("project " + project.name + " wants an unknown game: " + project.game);
+        stop();
+        session_ = std::make_unique<Session>(project, type, app_.renderer());
+        session_->kinds = type->kinds();
+        for (const Kind& k : Level::basicKinds()) session_->kinds.push_back(k);
+        std::vector<std::string> scenes = project.scenes();
+        bool hasStart = std::find(scenes.begin(), scenes.end(), project.start) != scenes.end();
+        if (hasStart || !scenes.empty()) openScene(hasStart ? project.start : scenes.front());
+    });
+}
+
+void Editor::openScene(const std::string& name) {
+    stop();
+    attempt([&] {
+        // Everything that can fail comes first, so a broken file changes nothing.
+        Session& s = *session_;
+        Document fresh;
+        fresh.open(s.project.scenePath(name));
+        auto level = s.type->load(fresh.entities(), [&](const std::string& m) { return s.assets.mesh(m); });
+        s.document = std::move(fresh);
+        s.level = std::move(level);
+        s.levelSource = s.document.entities();
+        s.levelRevision = s.document.revision();
+        s.scene = name;
+        dragAxis_ = -1;
+        frameSelection();
+        SDL_Log("opened %s / %s, %zu entities", s.project.name.c_str(), name.c_str(), s.levelSource.size());
+    });
+}
+
+void Editor::rebuildLevel() {
+    Session& s = *session_;
+    if (s.scene.empty() || s.levelRevision == s.document.revision()) return;
+    try {
+        s.level = s.type->load(s.document.entities(), [&](const std::string& m) { return s.assets.mesh(m); });
+        s.levelSource = s.document.entities();
+    } catch (const std::exception& e) {
+        // Not possible in this game, for example a second player.
+        std::string what = e.what();
+        if (what.starts_with("line ")) what = what.substr(what.find(": ") + 2);
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "undone: %s", what.c_str());
+        s.document.reject(s.levelSource);
+    }
+    s.levelRevision = s.document.revision();
+}
+
+bool Editor::save() {
+    if (!session_ || session_->scene.empty()) return false;
+    return attempt([&] {
+        session_->document.save();
+        SDL_Log("saved %s", session_->scene.c_str());
+    });
+}
+
+void Editor::play(bool bot) {
+    Session& s = *session_;
+    if (s.scene.empty()) return;
+    s.document.endEdit();
+    dragAxis_ = -1;
+    s.stage = std::make_unique<Stage>(app_.renderer(), s.assets);
+    s.stage->inEditor = true;
+    s.stage->scenes = s.project.scenes();
+    // The scene on screen plays as it is, saved or not.
+    s.stage->loadScene = [&s](const std::string& name) {
+        return name == s.scene ? s.document.entities() : loadScene(s.project.scenePath(name));
+    };
+    s.type->start(*s.stage, s.scene, bot);
+    paused_ = false;
+    setEngaged(!bot);
+}
+
+void Editor::stop() {
+    if (session_) session_->stage.reset();
+    paused_ = false;
+    setEngaged(false);
+}
+
+void Editor::setEngaged(bool on) {
+    engaged_ = on;
+    if (session_ && session_->stage) session_->stage->input.releaseAll();
+    if (!on) app_.captureMouse(false);
+}
+
+void Editor::guarded(std::function<void()> action) {
+    if (!session_ || !session_->document.dirty()) return action();
+    setEngaged(false);
+    pending_ = std::move(action);
+    askUnsaved_ = true;
+}
+
+bool Editor::mayClose(App&) {
+    if (!session_ || !session_->document.dirty()) return true;
+    guarded([this] { app_.quit(); });
+    return false;
+}
+
+const Kind* Editor::findKind(const std::string& name) const {
+    for (const Kind& k : session_->kinds)
+        if (k.name == name) return &k;
+    return nullptr;
+}
+
+void Editor::addEntity(const std::string& kind) {
+    EntityDesc d;
+    d.kind = kind;
+    // In front of the camera, on the half unit grid.
+    Vec3 p = eye_ + cameraForward() * 10;
+    for (int i = 0; i < 3; ++i) d.position[i] = std::round(p[i] * 2) / 2;
+    session_->document.add(std::move(d));
+    scrollTree_ = true;
+}
+
+void Editor::event(App& app, const SDL_Event& e) {
+    if (player_) return player_->event(app, e);
+    if (engaged_ && session_ && session_->stage) {
+        if (e.type == SDL_EVENT_KEY_DOWN) {
+            // Escape always gives the mouse back, so the game never sees it.
+            if (e.key.scancode == SDL_SCANCODE_ESCAPE) return setEngaged(false);
+            if (e.key.scancode == SDL_SCANCODE_F5) return stop();
+        }
+        bool input = e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP || e.type == SDL_EVENT_MOUSE_MOTION ||
+                     e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_WHEEL ||
+                     e.type == SDL_EVENT_TEXT_INPUT;
+        session_->stage->input.handle(e);
+        if (e.type == SDL_EVENT_KEY_UP) ImGui_ImplSDL3_ProcessEvent(&e);  // it may have seen the key go down
+        if (input) return;
+    }
+    ImGui_ImplSDL3_ProcessEvent(&e);
+}
+
+void Editor::frame(App& app, float dt) {
+    if (player_) {
+        if (!attempt([&] { player_->frame(app, dt); }) || player_->finished()) {
+            player_.reset();
+            app.captureMouse(false);
+        }
+        return;
+    }
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    if (session_) {
+        menuBar();
+        shortcuts();
+    }
+    if (session_) {  // the menu can close it
+        dockspace();
+        rebuildLevel();
+        viewport(dt);
+        sceneTree();
+        inspector();
+        files();
+        console();
+    } else {
+        hub();
+    }
+    dialogs();
+    ImGui::Render();
+    app.renderer().clearWindow(app.width(), app.height(), {0.06f, 0.055f, 0.055f});
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    const Session* s = session_.get();
+    std::string title = !s ? "kiln" : s->project.name + " / " + s->scene + (s->document.dirty() ? " *" : "") + " - kiln";
+    if (title != SDL_GetWindowTitle(app.window())) SDL_SetWindowTitle(app.window(), title.c_str());
+}

@@ -19,9 +19,10 @@ public:
     float mouseDx() const { return mouseDx_; }
     float mouseDy() const { return mouseDy_; }
 
-    // Called by App.
+    // Called by whoever runs the game.
     void beginFrame();
     void handle(const SDL_Event& event);
+    void releaseAll();
 
 private:
     bool any(const std::string& action, const bool (&keys)[SDL_SCANCODE_COUNT]) const;

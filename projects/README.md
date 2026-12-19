@@ -1,0 +1,48 @@
+# projects and scene files
+
+A project is a folder in here:
+
+```
+my-game/
+  project.kiln     name, game and start scene
+  scenes/*.scene   sorted by name, which is also the order of the levels
+  meshes/*.obj
+```
+
+`game` picks the rules: `sandbox` or `marble`.
+
+The editor writes all of this for you, but it is plain text, so a normal text
+editor or git works too. A scene has one entity per line:
+`kind x y z key=value ...`. `#` starts a comment, `-z` is forward and positions
+are centres.
+
+## kinds that work everywhere
+
+| kind | keys |
+|---|---|
+| `box` | `size=x,y,z`, the look, body and moving keys |
+| `sphere` | `radius`, the look and body keys |
+| `mesh` | `mesh=name` `size=x,y,z`, the look keys. No collision |
+| `light` | `color=r,g,b` `strength` `radius` |
+| `camera` | `look=x,y,z`, where the sandbox starts |
+
+- look: `color=r,g,b` `roughness` `glow`
+- body: `mass` (0 never moves) `friction` `bounce`
+- moving: `to=x,y,z` is the other end, `speed` in units per second, `pause` is the
+  rest at each end in seconds
+
+## extra kinds in marble projects
+
+| kind | keys |
+|---|---|
+| `player` | exactly one |
+| `goal` | exactly one, opens once every gem is collected |
+| `gem` | |
+| `platform` | `size=x,y,z` `color=r,g,b`, plus the moving keys |
+| `crate` | `size=x,y,z` `mass` |
+| `hazard` | `size=x,y,z`, plus the moving keys |
+| `waypoint` | a step for the bot: `jump=1`, `board=1` or `ride=1` |
+
+`board` waits until the moving platform rests at the waypoint, then rolls on.
+`ride` stays on it until it gets to the waypoint. Both use the centre of the
+platform at that end as their position.

@@ -11,7 +11,10 @@
 // Opengl functions have to be looked up at runtime. This list is the loader.
 #define KILN_GL(X) \
     X(ActiveTexture, ACTIVETEXTURE) X(AttachShader, ATTACHSHADER) X(BindBuffer, BINDBUFFER) \
-    X(BindFramebuffer, BINDFRAMEBUFFER) X(BindTexture, BINDTEXTURE) X(BindVertexArray, BINDVERTEXARRAY) \
+    X(BindFramebuffer, BINDFRAMEBUFFER) X(BindRenderbuffer, BINDRENDERBUFFER) \
+    X(BlitFramebuffer, BLITFRAMEBUFFER) X(ClearColor, CLEARCOLOR) X(DeleteRenderbuffers, DELETERENDERBUFFERS) \
+    X(FramebufferRenderbuffer, FRAMEBUFFERRENDERBUFFER) X(GenRenderbuffers, GENRENDERBUFFERS) \
+    X(RenderbufferStorageMultisample, RENDERBUFFERSTORAGEMULTISAMPLE) X(BindTexture, BINDTEXTURE) X(BindVertexArray, BINDVERTEXARRAY) \
     X(BlendFunc, BLENDFUNC) X(BufferData, BUFFERDATA) X(CheckFramebufferStatus, CHECKFRAMEBUFFERSTATUS) \
     X(Clear, CLEAR) X(CompileShader, COMPILESHADER) X(CreateProgram, CREATEPROGRAM) \
     X(CreateShader, CREATESHADER) X(CullFace, CULLFACE) X(DeleteBuffers, DELETEBUFFERS) \
@@ -169,6 +172,10 @@ struct Instance {
 struct UiVertex {
     float x, y, r, g, b, a;
 };
+struct LineVertex {
+    Vec3 position;
+    float r, g, b, a;
+};
 struct GpuMesh {
     GLuint vao = 0, vertices = 0, instances = 0;
     GLsizei count = 0;
@@ -188,18 +195,25 @@ void attribute(GLuint slot, int size, size_t stride, size_t offset, bool perInst
 }  // namespace
 
 struct Renderer::Impl {
-    Program scene, shadow, sky, ui;
+    Program scene, shadow, sky, ui, lines;
     std::vector<GpuMesh> meshes;
     std::vector<QueuedLight> lights;
+    std::vector<MeshHandle> freeMeshes;
     std::vector<UiVertex> uiVertices;
-    GLuint shadowMap = 0, shadowFbo = 0, emptyVao = 0, uiVao = 0, uiBuffer = 0;
+    std::vector<LineVertex> lineVertices;
+    GLuint shadowMap = 0, shadowFbo = 0, emptyVao = 0, uiVao = 0, uiBuffer = 0, lineVao = 0, lineBuffer = 0;
+    // The viewport is drawn with 4 samples and then resolved into a texture.
+    GLuint msFbo = 0, msColor = 0, msDepth = 0, viewFbo = 0, viewTexture = 0;
+    int viewWidth = 0, viewHeight = 0;
+    bool toViewport = false;
     int width = 0, height = 0;
     Camera camera;
     FrameStats stats;
 
     explicit Impl(const std::string& dir)
         : scene(dir, "scene.vert", "scene.frag"), shadow(dir, "shadow.vert", "shadow.frag"),
-          sky(dir, "sky.vert", "sky.frag"), ui(dir, "ui.vert", "ui.frag") {
+          sky(dir, "sky.vert", "sky.frag"), ui(dir, "ui.vert", "ui.frag"),
+          lines(dir, "line.vert", "ui.frag") {
         glGenVertexArrays(1, &emptyVao);
 
         glGenVertexArrays(1, &uiVao);
@@ -208,6 +222,13 @@ struct Renderer::Impl {
         glBindBuffer(GL_ARRAY_BUFFER, uiBuffer);
         attribute(0, 2, sizeof(UiVertex), 0);
         attribute(1, 4, sizeof(UiVertex), offsetof(UiVertex, r));
+
+        glGenVertexArrays(1, &lineVao);
+        glGenBuffers(1, &lineBuffer);
+        glBindVertexArray(lineVao);
+        glBindBuffer(GL_ARRAY_BUFFER, lineBuffer);
+        attribute(0, 3, sizeof(LineVertex), 0);
+        attribute(1, 4, sizeof(LineVertex), offsetof(LineVertex, r));
 
         glGenTextures(1, &shadowMap);
         glBindTexture(GL_TEXTURE_2D, shadowMap);
@@ -233,16 +254,58 @@ struct Renderer::Impl {
     }
 
     ~Impl() {
-        for (GpuMesh& m : meshes) {
-            glDeleteBuffers(1, &m.vertices);
-            glDeleteBuffers(1, &m.instances);
-            glDeleteVertexArrays(1, &m.vao);
-        }
+        for (GpuMesh& m : meshes) free(m);
+        freeViewport();
+        glDeleteBuffers(1, &lineBuffer);
+        glDeleteVertexArrays(1, &lineVao);
         glDeleteBuffers(1, &uiBuffer);
         glDeleteVertexArrays(1, &uiVao);
         glDeleteVertexArrays(1, &emptyVao);
         glDeleteFramebuffers(1, &shadowFbo);
         glDeleteTextures(1, &shadowMap);
+    }
+
+    static void free(GpuMesh& m) {
+        glDeleteBuffers(1, &m.vertices);
+        glDeleteBuffers(1, &m.instances);
+        glDeleteVertexArrays(1, &m.vao);
+        m = {};
+    }
+
+    void freeViewport() {
+        glDeleteFramebuffers(1, &msFbo);
+        glDeleteFramebuffers(1, &viewFbo);
+        glDeleteRenderbuffers(1, &msColor);
+        glDeleteRenderbuffers(1, &msDepth);
+        glDeleteTextures(1, &viewTexture);
+    }
+
+    void resizeViewport(int w, int h) {
+        if (w == viewWidth && h == viewHeight) return;
+        freeViewport();
+        viewWidth = w;
+        viewHeight = h;
+        auto storage = [&](GLuint& id, GLenum format, GLenum attachment) {
+            glGenRenderbuffers(1, &id);
+            glBindRenderbuffer(GL_RENDERBUFFER, id);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, format, w, h);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, id);
+        };
+        glGenFramebuffers(1, &msFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, msFbo);
+        storage(msColor, GL_RGBA8, GL_COLOR_ATTACHMENT0);
+        storage(msDepth, GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT);
+        bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glGenTextures(1, &viewTexture);
+        glBindTexture(GL_TEXTURE_2D, viewTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glGenFramebuffers(1, &viewFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, viewFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, viewTexture, 0);
+        if (!ok || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            throw std::runtime_error("viewport framebuffer is incomplete");
     }
 
     void drawMeshes() {
@@ -277,20 +340,33 @@ MeshHandle Renderer::createMesh(const MeshData& data) {
     for (GLuint i = 0; i < 4; ++i) attribute(2 + i, 4, sizeof(Instance), i * 16, true);  // the matrix
     attribute(6, 4, sizeof(Instance), offsetof(Instance, color), true);
     attribute(7, 2, sizeof(Instance), offsetof(Instance, roughness), true);
+    if (!impl_->freeMeshes.empty()) {
+        MeshHandle slot = impl_->freeMeshes.back();
+        impl_->freeMeshes.pop_back();
+        impl_->meshes[slot] = std::move(m);
+        return slot;
+    }
     impl_->meshes.push_back(std::move(m));
     return MeshHandle(impl_->meshes.size() - 1);
 }
 
-void Renderer::reloadChangedShaders() {
-    for (Program* p : {&impl_->scene, &impl_->shadow, &impl_->sky, &impl_->ui}) p->reloadIfChanged();
+void Renderer::destroyMesh(MeshHandle mesh) {
+    Impl::free(impl_->meshes.at(mesh));
+    impl_->freeMeshes.push_back(mesh);
 }
 
-void Renderer::beginFrame(int width, int height, const Camera& camera) {
-    impl_->width = width;
-    impl_->height = height;
+void Renderer::reloadChangedShaders() {
+    for (Program* p : {&impl_->scene, &impl_->shadow, &impl_->sky, &impl_->ui, &impl_->lines}) p->reloadIfChanged();
+}
+
+void Renderer::beginFrame(int width, int height, const Camera& camera, bool toViewport) {
+    impl_->width = std::max(width, 1);
+    impl_->height = std::max(height, 1);
+    impl_->toViewport = toViewport;
     impl_->camera = camera;
     impl_->lights.clear();
     impl_->uiVertices.clear();
+    impl_->lineVertices.clear();
     impl_->stats = {};
 }
 
@@ -300,6 +376,29 @@ void Renderer::draw(MeshHandle mesh, const Mat4& model, const Material& m) {
 }
 
 void Renderer::light(Vec3 position, const PointLight& light) { impl_->lights.push_back({position, light}); }
+
+void Renderer::line(Vec3 a, Vec3 b, Vec3 c, float alpha) {
+    for (Vec3 p : {a, b}) impl_->lineVertices.push_back({p, c.x, c.y, c.z, alpha});
+}
+
+void Renderer::boxLines(Vec3 center, Vec3 size, Vec3 color, float alpha) {
+    auto corner = [&](int i) {
+        return center + Vec3{size.x * (i & 1 ? 0.5f : -0.5f), size.y * (i & 2 ? 0.5f : -0.5f),
+                             size.z * (i & 4 ? 0.5f : -0.5f)};
+    };
+    for (int i = 0; i < 8; ++i)
+        for (int bit : {1, 2, 4})
+            if (!(i & bit)) line(corner(i), corner(i | bit), color, alpha);
+}
+
+unsigned Renderer::viewportTexture() const { return impl_->viewTexture; }
+
+void Renderer::clearWindow(int width, int height, Vec3 c) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    glClearColor(c.x, c.y, c.z, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
 
 void Renderer::rect(float x, float y, float w, float h, Vec3 c, float alpha) {
     UiVertex a{x, y, c.x, c.y, c.z, alpha}, b = a, d = a, e = a;
@@ -353,7 +452,8 @@ void Renderer::endFrame() {
     r.drawMeshes();
 
     // 2: the lit scene
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (r.toViewport) r.resizeViewport(r.width, r.height);
+    glBindFramebuffer(GL_FRAMEBUFFER, r.toViewport ? r.msFbo : 0);
     glViewport(0, 0, r.width, r.height);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     Program& s = r.scene;
@@ -401,7 +501,24 @@ void Renderer::endFrame() {
     glDepthMask(GL_TRUE);
     ++r.stats.drawCalls;
 
-    // 4: hud
+    // 4: editor lines
+    if (!r.lineVertices.empty()) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        r.lines.use();
+        glUniformMatrix4fv(r.lines["uViewProj"], 1, GL_FALSE, viewProj.m);
+        glBindVertexArray(r.lineVao);
+        glBindBuffer(GL_ARRAY_BUFFER, r.lineBuffer);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(r.lineVertices.size() * sizeof(LineVertex)), r.lineVertices.data(),
+                     GL_STREAM_DRAW);
+        glDrawArrays(GL_LINES, 0, GLsizei(r.lineVertices.size()));
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        ++r.stats.drawCalls;
+    }
+
+    // 5: hud
     if (!r.uiVertices.empty()) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
@@ -418,6 +535,13 @@ void Renderer::endFrame() {
         ++r.stats.drawCalls;
     }
     for (GpuMesh& m : r.meshes) m.queue.clear();
+
+    if (r.toViewport) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, r.msFbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r.viewFbo);
+        glBlitFramebuffer(0, 0, r.width, r.height, 0, 0, r.width, r.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 
 FrameStats Renderer::stats() const { return impl_->stats; }

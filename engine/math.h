@@ -9,6 +9,7 @@ inline float radians(float deg) { return deg * kPi / 180.0f; }
 
 struct Vec3 {
     float x = 0, y = 0, z = 0;
+    bool operator==(const Vec3&) const = default;
     float& operator[](int i) { return i == 0 ? x : i == 1 ? y : z; }
     float operator[](int i) const { return i == 0 ? x : i == 1 ? y : z; }
     Vec3& operator+=(Vec3 o) { x += o.x; y += o.y; z += o.z; return *this; }

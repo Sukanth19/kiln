@@ -1,0 +1,63 @@
+#pragma once
+#include "components.h"
+#include "ecs.h"
+#include "physics.h"
+#include "scene_file.h"
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace kiln {
+
+/// Describes one key of an entity kind. The inspector is built from these, so
+/// a game gets editor support by listing what its entities understand.
+struct Field {
+    enum class Type { Number, Vec3, Color, Flag, Mesh };
+    std::string key;
+    Type type;
+    std::string fallback;  // shown while the key is not set; empty: optional
+    std::string help;
+    float min = 0;         // for Number
+};
+struct Kind {
+    std::string name, help;
+    std::vector<Field> fields;
+};
+
+/// Moves back and forth between two points, resting at each end.
+struct Mover {
+    Vec3 from, to;
+    float speed = 3, pause = 1.5f, rest = 0;
+};
+
+using MeshLookup = std::function<MeshHandle(const std::string&)>;
+
+/// The entities of one scene plus their physics. Knows nothing about windows.
+/// Games derive from it to add their own kinds and rules.
+class Level {
+public:
+    virtual ~Level() = default;
+
+    Registry registry;
+    Physics physics;
+    /// entities[i] was made from line i of the scene.
+    std::vector<Entity> entities;
+
+    /// Throws std::runtime_error for kinds and values that make no sense.
+    void populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh);
+
+    /// The steps that every simulation needs, in the order to call them.
+    void rememberTransforms();  // what rendering blends from
+    void moveMovers(float dt);
+
+    static const std::vector<Kind>& basicKinds();
+    static const std::vector<Field>& moverFields();
+
+protected:
+    /// Adds the components for a kind. Returns false if it is unknown.
+    virtual bool spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh);
+    /// Makes it a moving platform if it has a `to` key. True if it did.
+    bool addMover(Entity e, const EntityDesc& d);
+};
+
+}  // namespace kiln

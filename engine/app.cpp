@@ -26,13 +26,11 @@ App::App(AppConfig config) : config_(std::move(config)) {
     gl_ = SDL_GL_CreateContext(window_);
     if (!gl_) sdlFail("cannot create an opengl 3.3 context");
     SDL_GL_SetSwapInterval(config_.captureFrames > 0 ? 0 : 1);
-    renderer_ = std::make_unique<Renderer>(config_.assetRoot + "/shaders");
-    assets_ = std::make_unique<Assets>(config_.assetRoot, *renderer_);
+    renderer_ = std::make_unique<Renderer>(config_.shaderDir);
+    SDL_GetWindowSizeInPixels(window_, &width_, &height_);
 }
 
 App::~App() {
-    scene_.reset();
-    assets_.reset();
     renderer_.reset();  // needs the context alive
     if (gl_) SDL_GL_DestroyContext(gl_);
     if (window_) SDL_DestroyWindow(window_);
@@ -40,48 +38,34 @@ App::~App() {
 }
 
 void App::captureMouse(bool on) {
-    if (config_.captureFrames == 0) SDL_SetWindowRelativeMouseMode(window_, on);
+    if (on == mouseCaptured_ || capturing()) return;
+    mouseCaptured_ = on;
+    SDL_SetWindowRelativeMouseMode(window_, on);
 }
 
-void App::run(std::unique_ptr<Scene> first) {
-    next_ = std::move(first);
-    const bool capturing = config_.captureFrames > 0;
+void App::run(Client& client) {
     Uint64 last = SDL_GetTicksNS();
-    float accumulator = 0, sinceReload = 0;
+    float sinceReload = 0;
 
     for (int frame = 1; running_; ++frame) {
         Uint64 now = SDL_GetTicksNS();
         float real = float(double(now - last) * 1e-9);
         last = now;
-        if (real > 0) fps_ = fps_ == 0 ? 1 / real : fps_ + (1 / real - fps_) * 0.05f;
+        if (frame > 2 && real > 0) fps_ = fps_ == 0 ? 1 / real : fps_ + (1 / real - fps_) * 0.05f;
         // After a stall, slow down instead of simulating a huge backlog.
-        float dt = capturing ? 1.0f / 60.0f : std::min(real, 0.1f);
+        float dt = capturing() ? 1.0f / 60.0f : std::min(real, 0.1f);
 
-        input.beginFrame();
         for (SDL_Event e; SDL_PollEvent(&e);) {
-            if (e.type == SDL_EVENT_QUIT) running_ = false;
-            input.handle(e);
-        }
-        if (next_) {
-            scene_ = std::move(next_);
-            scene_->enter(*this);
-            accumulator = 0;
+            if (e.type == SDL_EVENT_QUIT && client.mayClose(*this)) running_ = false;
+            client.event(*this, e);
         }
         if ((sinceReload += dt) > 0.5f) {
             sinceReload = 0;
             renderer_->reloadChangedShaders();
         }
-
-        scene_->update(*this, dt);
-        for (accumulator += dt; accumulator >= kFixedStep; accumulator -= kFixedStep)
-            scene_->fixedUpdate(*this, kFixedStep);
-
         SDL_GetWindowSizeInPixels(window_, &width_, &height_);
-        float alpha = accumulator / kFixedStep;
-        renderer_->beginFrame(width_, height_, scene_->camera(alpha));
-        scene_->render(*this, alpha);
-        renderer_->endFrame();
-        if (capturing && frame == config_.captureFrames) {
+        client.frame(*this, dt);
+        if (capturing() && frame == config_.captureFrames) {
             saveFrame();
             running_ = false;
         }
@@ -96,16 +80,6 @@ void App::saveFrame() {
     bool ok = SDL_FlipSurface(s, SDL_FLIP_VERTICAL) && SDL_SaveBMP(s, config_.capturePath.c_str());
     SDL_DestroySurface(s);
     if (!ok) sdlFail("cannot save " + config_.capturePath);
-}
-
-void renderEntities(Renderer& renderer, Registry& registry, float alpha) {
-    registry.each<Transform, MeshRenderer>([&](Entity, Transform& t, MeshRenderer& m) {
-        renderer.draw(m.mesh, compose(lerp(t.prevPosition, t.position, alpha),
-                                      nlerp(t.prevRotation, t.rotation, alpha), t.scale), m.material);
-    });
-    registry.each<Transform, PointLight>([&](Entity, Transform& t, PointLight& l) {
-        renderer.light(lerp(t.prevPosition, t.position, alpha), l);
-    });
 }
 
 }  // namespace kiln

@@ -12,38 +12,57 @@ constexpr float kJumpSpeed = 8.0f;
 constexpr float kForgiveness = 0.1f;  // late or early jump presses still count
 }  // namespace
 
-World::World(const std::vector<EntityDesc>& level, const MeshLookup& mesh) {
-    for (const EntityDesc& d : level) {
-        lowest_ = std::min(lowest_, d.position.y);
-        spawn(d, mesh);
-    }
-    if (!registry.alive(player)) throw std::runtime_error("level has no player");
-    if (!registry.alive(goal)) throw std::runtime_error("level has no goal");
+const std::vector<Kind>& World::kinds() {
+    using T = Field::Type;
+    static const std::vector<Kind> kinds = [] {
+        const Field size{"size", T::Vec3, "1,1,1", "width, height, depth"};
+        std::vector<Field> platform{{"size", T::Vec3, "4,1,4", "width, height, depth"},
+                                    {"color", T::Color, "0.5,0.56,0.66", ""}};
+        std::vector<Field> hazard{size};
+        for (const Field& f : moverFields()) platform.push_back(f), hazard.push_back(f);
+        return std::vector<Kind>{
+            {"player", "the marble, one per level", {}},
+            {"goal", "opens once every gem is collected, one per level", {}},
+            {"gem", "collect all of them", {}},
+            {"platform", "something to roll on", platform},
+            {"crate", "can be pushed around, returns after a fall",
+             {size, {"mass", T::Number, "0.6", "", 0.05f}}},
+            {"hazard", "touching it sends you back to the start", hazard},
+            {"waypoint", "a step for the bot that tests the level",
+             {{"jump", T::Flag, "", "jump here"},
+              {"board", T::Flag, "", "wait for the moving platform, then get on"},
+              {"ride", T::Flag, "", "stay on the moving platform until it gets here"}}},
+        };
+    }();
+    return kinds;
 }
 
-void World::spawn(const EntityDesc& d, const MeshLookup& mesh) {
+World::World(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) {
+    for (const EntityDesc& d : scene) lowest_ = std::min(lowest_, d.position.y);
+    populate(scene, mesh);
+}
+
+void World::requirePlayable() {
+    if (!registry.alive(player)) throw std::runtime_error("this level has no player, add one to play it");
+    if (!registry.alive(goal)) throw std::runtime_error("this level has no goal, add one to play it");
+}
+
+bool World::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
     if (d.kind == "waypoint") {
         waypoints.push_back({d.position, d.has("jump")    ? Waypoint::Kind::Jump
                                          : d.has("board") ? Waypoint::Kind::Board
                                          : d.has("ride")  ? Waypoint::Kind::Ride
                                                           : Waypoint::Kind::Roll});
-        return;
+        return true;
     }
-    Entity e = registry.create();
     auto add = [&](const char* name, Vec3 size, Collider collider, Material material) {
         registry.add(e, Transform::at(d.position, size));
         registry.add(e, collider);
         registry.add(e, MeshRenderer{mesh(name), material});
     };
-    auto addMover = [&] {
-        if (!d.has("to")) return;
-        registry.add(e, Mover{d.position, d.vec3("to", {}), d.number("speed", 3), d.number("pause", 1.5f), 0});
-        RigidBody body;
-        body.inverseMass = 0;
-        registry.add(e, body);
-    };
 
     if (d.kind == "player") {
+        if (registry.alive(player)) throw std::runtime_error("line " + std::to_string(d.line) + ": only one player fits");
         player = e;
         spawnPoint_ = d.position;
         add("sphere", {1, 1, 1}, Collider::sphere(kRadius), {{0.95f, 0.38f, 0.12f}, 0.25f, 0, -1});
@@ -55,7 +74,7 @@ void World::spawn(const EntityDesc& d, const MeshLookup& mesh) {
     } else if (d.kind == "platform") {
         Vec3 size = d.vec3("size", {4, 1, 4});
         add("cube", size, Collider::box(size), {d.vec3("color", {0.50f, 0.56f, 0.66f}), 0.8f, 0, 0.18f});
-        addMover();
+        addMover(e, d);
     } else if (d.kind == "crate") {
         Vec3 size = d.vec3("size", {1, 1, 1});
         add("cube", size, Collider::box(size), {{0.72f, 0.48f, 0.24f}, 0.9f, 0, 0});
@@ -73,15 +92,17 @@ void World::spawn(const EntityDesc& d, const MeshLookup& mesh) {
         add("cube", size, Collider::box(size, true), {{0.9f, 0.10f, 0.12f}, 0.5f, 0.6f, 0});
         registry.add(e, PointLight{{1.0f, 0.15f, 0.1f}, 4});
         registry.add(e, Hazard{});
-        addMover();
+        addMover(e, d);
     } else if (d.kind == "goal") {
+        if (registry.alive(goal)) throw std::runtime_error("line " + std::to_string(d.line) + ": only one goal fits");
         goal = e;
-        add("cube", {1.6f, 0.1f, 1.6f}, Collider::box({1.6f, 2, 1.6f}, true), {});
-        registry.add(e, PointLight{});
+        add("cube", {1.6f, 0.1f, 1.6f}, Collider::box({1.6f, 2, 1.6f}, true), {{0.25f, 0.25f, 0.30f}, 0.4f, 0, 0});
+        registry.add(e, PointLight{{}, 8});
         registry.add(e, Goal{});
     } else {
-        throw std::runtime_error("line " + std::to_string(d.line) + ": unknown kind '" + d.kind + "'");
+        return Level::spawn(e, d, mesh);
     }
+    return true;
 }
 
 void World::respawn() {
@@ -94,24 +115,6 @@ void World::respawn() {
     registry.each<Transform, RigidBody, Crate>([](Entity, Transform& t, RigidBody& b, Crate& c) {
         t.teleport(c.spawn);
         b.velocity = {};
-    });
-}
-
-void World::moveMovers(float dt) {
-    registry.each<Transform, RigidBody, Mover>([&](Entity, Transform& t, RigidBody& b, Mover& m) {
-        b.velocity = {};
-        if (m.rest > 0) {
-            m.rest -= dt;
-            return;
-        }
-        Vec3 d = m.to - t.position;
-        float distance = length(d);
-        if (distance < 1e-3f) {
-            std::swap(m.from, m.to);
-            m.rest = m.pause;
-        } else {
-            b.velocity = d * (std::min(m.speed, distance / dt) / distance);
-        }
     });
 }
 
@@ -157,10 +160,7 @@ void World::handleContacts() {
 }
 
 void World::step(const PlayerInput& input, float dt) {
-    registry.each<Transform>([](Entity, Transform& t) {
-        t.prevPosition = t.position;
-        t.prevRotation = t.rotation;
-    });
+    rememberTransforms();
     if (!won) time += dt;
     moveMovers(dt);
     movePlayer(won ? PlayerInput{} : input, dt);

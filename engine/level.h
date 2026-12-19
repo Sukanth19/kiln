@@ -12,7 +12,7 @@ namespace kiln {
 /// Describes one key of an entity kind. The inspector is built from these, so
 /// a game gets editor support by listing what its entities understand.
 struct Field {
-    enum class Type { Number, Vec3, Color, Flag, Mesh };
+    enum class Type { Number, Vec3, Color, Flag, Text, Mesh, Script };
     std::string key;
     Type type;
     std::string fallback;  // shown while the key is not set; empty: optional
@@ -28,6 +28,11 @@ struct Kind {
 struct Mover {
     Vec3 from, to;
     float speed = 3, pause = 1.5f, rest = 0;
+};
+
+/// What an entity is called, for scripts to find it.
+struct Tag {
+    std::string kind, name, script;
 };
 
 using MeshLookup = std::function<MeshHandle(const std::string&)>;
@@ -46,12 +51,17 @@ public:
     /// Throws std::runtime_error for kinds and values that make no sense.
     void populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh);
 
+    /// Adds one more entity while running.
+    Entity add(const EntityDesc& d, const MeshLookup& mesh);
+
     /// The steps that every simulation needs, in the order to call them.
     void rememberTransforms();  // what rendering blends from
     void moveMovers(float dt);
 
     static const std::vector<Kind>& basicKinds();
     static const std::vector<Field>& moverFields();
+    /// `name` and `script`, for entities of a game that runs scripts.
+    static const std::vector<Field>& scriptFields();
 
 protected:
     /// Adds the components for a kind. Returns false if it is unknown.

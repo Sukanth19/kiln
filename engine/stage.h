@@ -36,6 +36,8 @@ public:
     Assets& assets;
     /// Where scenes come from. The editor returns what is being edited.
     std::function<std::vector<EntityDesc>(const std::string&)> loadScene;
+    /// Source of a lua script by name.
+    std::function<std::string(const std::string&)> loadScript;
     std::vector<std::string> scenes;  // in order
     bool inEditor = false;
     float fps = 0;

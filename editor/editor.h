@@ -44,7 +44,8 @@ private:
         std::unique_ptr<kiln::Level> level;  // built from the document
         Document::Entities levelSource;
         unsigned levelRevision = 0;
-        std::unique_ptr<kiln::Stage> stage;  // set while playing
+        std::string script, scriptText, scriptSaved;  // the open script
+        std::unique_ptr<kiln::Stage> stage;           // set while playing
 
         Session(kiln::Project p, const GameType* t, kiln::Renderer& r)
             : project(std::move(p)), type(t), assets(project.folder, r) {}
@@ -56,6 +57,8 @@ private:
     void refreshProjects();
     void rebuildLevel();
     bool save();
+    bool unsaved() const;
+    void openScript(const std::string& name);
     void play(bool bot);
     void stop();
     void setEngaged(bool on);
@@ -75,7 +78,10 @@ private:
     void inspector();
     void files();
     void console();
+    void scriptPanel();
     void dialogs();
+    /// True once a new, valid name was entered. It is in newName_ then.
+    bool nameDialog(const char* title, bool& ask, const std::vector<std::string>& taken);
     void addMenu();
     void fieldEditor(const kiln::Field& field);
 
@@ -99,8 +105,8 @@ private:
 
     // dialogs
     std::function<void()> pending_;  // waits for the unsaved work question
-    bool askUnsaved_ = false, askScene_ = false, showKeys_ = false;
-    std::string newProject_, newScene_, dialogError_;
+    bool askUnsaved_ = false, askScene_ = false, askScript_ = false, showKeys_ = false;
+    std::string newProject_, newName_, dialogError_;
     int newProjectType_ = 0;
 
     // viewport
@@ -113,7 +119,8 @@ private:
     float dragStart_ = 0;
     kiln::EntityDesc dragOriginal_;
 
-    bool resetLayout_ = false, scrollTree_ = false;
+    bool resetLayout_ = false, scrollTree_ = false, showScript_ = false;
     int showFiles_ = 0;  // frames until the files tab comes to the front
     std::string layoutFile_;
+    void* codeFont_ = nullptr;  // ImFont
 };

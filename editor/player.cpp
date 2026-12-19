@@ -10,6 +10,7 @@ Player::Player(App& app, const Project& project, const std::string& scene, bool 
     stage_.scenes = project.scenes();
     if (stage_.scenes.empty()) throw std::runtime_error("project " + project.name + " has no scenes");
     stage_.loadScene = [project](const std::string& name) { return loadScene(project.scenePath(name)); };
+    stage_.loadScript = [project](const std::string& name) { return readText(project.scriptPath(name)); };
     if (scene.empty()) type->startTitle(stage_, project.start);
     else type->start(stage_, scene, bot);
 }

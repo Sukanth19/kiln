@@ -134,13 +134,13 @@ void Physics::step(Registry& registry, float dt) {
             Body& b = bodies_[j];
             if (a.invMass + b.invMass == 0) continue;
             if (a.min.y >= b.max.y || b.min.y >= a.max.y || a.min.z >= b.max.z || b.min.z >= a.max.z) continue;
-            Contact hit{a.entity, b.entity, {}, 0, a.collider->trigger || b.collider->trigger};
+            Contact hit{a.entity, b.entity, {}, 0, a.collider->trigger || b.collider->trigger, 0};
             if (!collide(a, b, hit)) continue;
-            contacts_.push_back(hit);
-            if (hit.trigger) continue;
-
             Vec3 v = (b.rigid ? b.rigid->velocity : Vec3{}) - (a.rigid ? a.rigid->velocity : Vec3{});
             float approach = -dot(v, hit.normal);
+            hit.speed = std::max(approach, 0.0f);
+            contacts_.push_back(hit);
+            if (hit.trigger) continue;
             float restitution = std::max(a.rigid ? a.rigid->restitution : 0, b.rigid ? b.rigid->restitution : 0);
             float fa = a.rigid ? a.rigid->friction : 1, fb = b.rigid ? b.rigid->friction : 1;
             constraints_.push_back({&a, &b, hit.normal, hit.depth, std::sqrt(fa * fb),

@@ -89,6 +89,7 @@ Editor::Editor(App& app, std::string projectsFolder, const Project* project)
             io.IniFilename = layoutFile_.c_str();
         }
     if (!std::filesystem::exists(KILN_FONT) || !io.Fonts->AddFontFromFileTTF(KILN_FONT, 16)) io.Fonts->AddFontDefault();
+    if (std::filesystem::exists(KILN_CODE_FONT)) codeFont_ = io.Fonts->AddFontFromFileTTF(KILN_CODE_FONT, 16);
     float scale = SDL_GetWindowDisplayScale(app.window()) / std::max(SDL_GetWindowPixelDensity(app.window()), 0.1f);
     applyStyle(scale > 0 ? scale : 1);
     ImGui_ImplSDL3_InitForOpenGL(app.window(), app.context());
@@ -130,7 +131,11 @@ void Editor::openProject(const Project& project) {
         stop();
         session_ = std::make_unique<Session>(project, type, app_.renderer());
         session_->kinds = type->kinds();
-        for (const Kind& k : Level::basicKinds()) session_->kinds.push_back(k);
+        for (Kind k : Level::basicKinds()) {
+            if (type->runsScripts())
+                k.fields.insert(k.fields.begin(), Level::scriptFields().begin(), Level::scriptFields().end());
+            session_->kinds.push_back(std::move(k));
+        }
         std::vector<std::string> scenes = project.scenes();
         bool hasStart = std::find(scenes.begin(), scenes.end(), project.start) != scenes.end();
         if (hasStart || !scenes.empty()) openScene(hasStart ? project.start : scenes.front());
@@ -172,11 +177,35 @@ void Editor::rebuildLevel() {
     s.levelRevision = s.document.revision();
 }
 
+bool Editor::unsaved() const {
+    return session_ && (session_->document.dirty() || session_->scriptText != session_->scriptSaved);
+}
+
 bool Editor::save() {
-    if (!session_ || session_->scene.empty()) return false;
+    if (!session_) return false;
     return attempt([&] {
-        session_->document.save();
-        SDL_Log("saved %s", session_->scene.c_str());
+        Session& s = *session_;
+        if (s.scriptText != s.scriptSaved) {
+            writeText(s.project.scriptPath(s.script), s.scriptText);
+            s.scriptSaved = s.scriptText;
+            SDL_Log("saved %s.lua", s.script.c_str());
+        }
+        if (s.document.dirty()) {
+            s.document.save();
+            SDL_Log("saved %s", s.scene.c_str());
+        }
+    });
+}
+
+void Editor::openScript(const std::string& name) {
+    Session& s = *session_;
+    showScript_ = true;
+    if (name == s.script) return;
+    attempt([&] {
+        // Scripts are small: switching saves the last one instead of asking.
+        if (s.scriptText != s.scriptSaved) writeText(s.project.scriptPath(s.script), s.scriptText);
+        s.scriptText = s.scriptSaved = readText(s.project.scriptPath(name));
+        s.script = name;
     });
 }
 
@@ -191,6 +220,9 @@ void Editor::play(bool bot) {
     // The scene on screen plays as it is, saved or not.
     s.stage->loadScene = [&s](const std::string& name) {
         return name == s.scene ? s.document.entities() : loadScene(s.project.scenePath(name));
+    };
+    s.stage->loadScript = [&s](const std::string& name) {
+        return name == s.script ? s.scriptText : readText(s.project.scriptPath(name));
     };
     s.type->start(*s.stage, s.scene, bot);
     paused_ = false;
@@ -210,14 +242,14 @@ void Editor::setEngaged(bool on) {
 }
 
 void Editor::guarded(std::function<void()> action) {
-    if (!session_ || !session_->document.dirty()) return action();
+    if (!unsaved()) return action();
     setEngaged(false);
     pending_ = std::move(action);
     askUnsaved_ = true;
 }
 
 bool Editor::mayClose(App&) {
-    if (!session_ || !session_->document.dirty()) return true;
+    if (!unsaved()) return true;
     guarded([this] { app_.quit(); });
     return false;
 }
@@ -280,6 +312,7 @@ void Editor::frame(App& app, float dt) {
         inspector();
         files();
         console();
+        scriptPanel();
     } else {
         hub();
     }
@@ -289,6 +322,6 @@ void Editor::frame(App& app, float dt) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
     const Session* s = session_.get();
-    std::string title = !s ? "kiln" : s->project.name + " / " + s->scene + (s->document.dirty() ? " *" : "") + " - kiln";
+    std::string title = !s ? "kiln" : s->project.name + " / " + s->scene + (unsaved() ? " *" : "") + " - kiln";
     if (title != SDL_GetWindowTitle(app.window())) SDL_SetWindowTitle(app.window(), title.c_str());
 }

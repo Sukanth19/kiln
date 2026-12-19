@@ -10,6 +10,7 @@ struct Contact {
     Vec3 normal;  // points from a to b
     float depth = 0;
     bool trigger = false;
+    float speed = 0;  // how fast they hit each other
 };
 
 /// Impulse based rigid bodies: sweep and prune, then an iterative solver.

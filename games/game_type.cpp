@@ -1,6 +1,7 @@
 #include "game_type.h"
 #include "marble/play_scene.h"
 #include "sandbox/sandbox_scene.h"
+#include "script/script_scene.h"
 
 using namespace kiln;
 
@@ -37,6 +38,56 @@ public:
                "box 0 1.5 0 mass=1 color=0.85,0.6,0.3\n"
                "sphere 3 2 1 mass=1 bounce=0.6 color=0.9,0.3,0.2\n"
                "light -3 3 3\n";
+    }
+};
+
+class Script : public GameType {
+public:
+    std::string id() const override { return "lua"; }
+    std::string description() const override { return "your own rules, written in lua inside the editor"; }
+    bool runsScripts() const override { return true; }
+    std::unique_ptr<Level> load(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) const override {
+        auto level = std::make_unique<Level>();
+        level->populate(scene, mesh);
+        return level;
+    }
+    void start(Stage& stage, const std::string& scene, bool) const override {
+        stage.input.bind("back", {SDL_SCANCODE_ESCAPE});
+        stage.setScene(std::make_unique<ScriptScene>(scene));
+    }
+    std::string starterScene() const override {
+        return "# the ball is moved by scripts/player.lua\n"
+               "camera 0 6 10 look=0,0,0\n"
+               "box 0 -0.5 0 size=16,1,16\n"
+               "sphere 0 1 0 mass=1 color=0.95,0.4,0.15 name=player script=player\n"
+               "box 4 0.5 -3 mass=0.5 color=0.8,0.5,0.25\n"
+               "light -3 3 2\n";
+    }
+    std::vector<std::pair<std::string, std::string>> starterScripts() const override {
+        return {{"player", R"(-- moves the ball. see docs/scripting.md for everything scripts can do
+
+local push = 14
+local jump = 7
+
+function start()
+  print("hello from " .. self.name)
+end
+
+function update(dt)
+  if key("a") then self.vx = self.vx - push * dt end
+  if key("d") then self.vx = self.vx + push * dt end
+  if key("w") then self.vz = self.vz - push * dt end
+  if key("s") then self.vz = self.vz + push * dt end
+  if pressed("space") and self.grounded then self.vy = jump end
+  if self.y < -8 then self:teleport(0, 2, 0) end
+
+  camera(self.x, self.y + 5, self.z + 9,  self.x, self.y, self.z)
+end
+
+function draw()
+  text(0.5, 0.95, 1, "WASD ROLL   SPACE JUMP")
+end
+)"}};
     }
 };
 
@@ -88,6 +139,7 @@ private:
 const std::vector<std::unique_ptr<GameType>>& gameTypes() {
     static const auto types = [] {
         std::vector<std::unique_ptr<GameType>> list;
+        list.push_back(std::make_unique<Script>());
         list.push_back(std::make_unique<Sandbox>());
         list.push_back(std::make_unique<Marble>());
         return list;

@@ -16,6 +16,10 @@ public:
     float axis(const std::string& negative, const std::string& positive) const {
         return float(held(positive)) - float(held(negative));
     }
+    /// Direct access by key name, for scripts: "a", "space", "left".
+    bool keyHeld(const std::string& name) const;
+    std::vector<std::string> keysPressed() const;
+    static std::string keyName(const std::string& name);  // one spelling for each key
     float mouseDx() const { return mouseDx_; }
     float mouseDy() const { return mouseDy_; }
 

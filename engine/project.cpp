@@ -32,7 +32,27 @@ bool validName(const std::string& name) {
     });
 }
 
+std::string readText(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open " + path);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+void writeText(const std::string& path, const std::string& text) {
+    const std::string temporary = path + ".tmp";
+    {
+        std::ofstream out(temporary, std::ios::binary);
+        out << text;
+        out.close();
+        if (!out) throw std::runtime_error("cannot write " + temporary);
+    }
+    std::error_code ec;
+    fs::rename(temporary, path, ec);
+    if (ec) throw std::runtime_error("cannot save " + path + ": " + ec.message());
+}
+
 std::vector<std::string> Project::scenes() const { return stems(folder + "/scenes", ".scene"); }
+std::vector<std::string> Project::scripts() const { return stems(folder + "/scripts", ".lua"); }
 std::vector<std::string> Project::meshes() const { return stems(folder + "/meshes", ".obj"); }
 
 Project Project::load(const std::string& folder) {
@@ -70,10 +90,8 @@ Project Project::create(const std::string& parent, const std::string& name, cons
     if (fs::exists(p.folder)) throw std::runtime_error("there already is a folder called " + name);
     fs::create_directories(p.folder + "/scenes");
     fs::create_directories(p.folder + "/meshes");
-    std::ofstream out(p.scenePath(p.start));
-    out << firstScene;
-    out.close();
-    if (!out) throw std::runtime_error("cannot write " + p.scenePath(p.start));
+    fs::create_directories(p.folder + "/scripts");
+    writeText(p.scenePath(p.start), firstScene);
     p.save();
     return p;
 }

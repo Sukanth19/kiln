@@ -2,7 +2,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"  // dock builder
 #include "imgui_stdlib.h"
-#include <sstream>
+#include <filesystem>
 
 using namespace kiln;
 
@@ -97,6 +97,7 @@ void Editor::hub() {
         try {
             const GameType& type = *types[size_t(newProjectType_)];
             Project p = Project::create(projectsFolder_, newProject_, type.id(), type.starterScene());
+            for (const auto& [name, source] : type.starterScripts()) writeText(p.scriptPath(name), source);
             newProject_.clear();
             dialogError_.clear();
             refreshProjects();
@@ -137,7 +138,8 @@ void Editor::menuBar() {
     bool close = false;
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New scene...")) askScene_ = true;
-        if (ImGui::MenuItem("Save scene", "Ctrl+S", false, doc.dirty())) save();
+        if (session_->type->runsScripts() && ImGui::MenuItem("New script...")) askScript_ = true;
+        if (ImGui::MenuItem("Save", "Ctrl+S", false, unsaved())) save();
         ImGui::Separator();
         if (ImGui::MenuItem("Back to projects")) close = true;
         if (ImGui::MenuItem("Quit")) guarded([this] { app_.quit(); });
@@ -167,7 +169,7 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Keys and mouse", "F1")) showKeys_ = true;
         ImGui::EndMenu();
     }
-    std::string title = session_->project.name + " / " + session_->scene + (doc.dirty() ? " *" : "");
+    std::string title = session_->project.name + " / " + session_->scene + (unsaved() ? " *" : "");
     float x = (ImGui::GetWindowWidth() - ImGui::CalcTextSize(title.c_str()).x) / 2;
     ImGui::SameLine(std::max(x, ImGui::GetCursorPosX() + 20));
     ImGui::TextDisabled("%s", title.c_str());
@@ -183,11 +185,16 @@ void Editor::shortcuts() {
     // Menus only close on escape by themselves with keyboard navigation on.
     if (!engaged_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
         return ImGui::ClosePopupsExceptModals();
-    if (!session_ || engaged_ || ImGui::GetIO().WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return;
+    if (!session_ || engaged_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return;
     auto chord = [](ImGuiKeyChord c) { return ImGui::IsKeyChordPressed(c); };
+    // These two also work while typing in a script.
     if (chord(ImGuiMod_Ctrl | ImGuiKey_S)) save();
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        ImGui::ClearActiveID();
+        session_->stage ? stop() : play(false);
+    }
+    if (ImGui::GetIO().WantTextInput) return;
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) showKeys_ = true;
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) session_->stage ? stop() : play(false);
     if (session_->stage || session_->scene.empty() || flying_ || dragAxis_ >= 0) return;
     Document& doc = session_->document;
     if (chord(ImGuiMod_Ctrl | ImGuiKey_Z)) doc.undo();
@@ -216,6 +223,7 @@ void Editor::dockspace() {
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
         ImGui::DockBuilderDockWindow("Viewport", middle);
+        ImGui::DockBuilderDockWindow("Script", middle);
         ImGui::DockBuilderFinish(root);
         showFiles_ = 3;  // the tabs have to exist first
     }
@@ -247,7 +255,8 @@ void Editor::sceneTree() {
             ImGui::SameLine(0, 0);
             ImGui::TextUnformatted(d.kind.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", formatVec3(d.position).c_str());
+            const std::string* name = d.find("name");
+            ImGui::TextDisabled("%s", name ? name->c_str() : formatVec3(d.position).c_str());
             ImGui::PopID();
         }
         ImGui::EndChild();
@@ -285,7 +294,18 @@ void Editor::fieldEditor(const Field& field) {
         bool on = text != nullptr;
         if (ImGui::Checkbox("##v", &on)) once([&](EntityDesc& d) { on ? d.set(field.key, "1") : d.erase(field.key); });
     } else if (optional && !text) {
-        if (ImGui::Button("Set", {-1, 0})) once([&](EntityDesc& d) { d.set(field.key, formatVec3(d.position)); });
+        if (field.type == Field::Type::Script) {
+            ImGui::SetNextItemWidth(-0.001f);
+            if (ImGui::BeginCombo("##v", "none")) {
+                for (const std::string& n : session_->project.scripts())
+                    if (ImGui::Selectable(n.c_str())) once([&](EntityDesc& d) { d.set(field.key, n); });
+                if (ImGui::Selectable("+ new script")) askScript_ = true;
+                ImGui::EndCombo();
+            }
+        } else if (field.type == Field::Type::Text) {
+            if (ImGui::Button("Set", {-1, 0}))
+                once([&](EntityDesc& d) { d.set(field.key, d.kind); });
+        } else if (ImGui::Button("Set", {-1, 0})) once([&](EntityDesc& d) { d.set(field.key, formatVec3(d.position)); });
     } else {
         float reset = text ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x : 0;
         ImGui::SetNextItemWidth(-reset - 0.001f);
@@ -304,6 +324,15 @@ void Editor::fieldEditor(const Field& field) {
             track(changed, formatVec3(v));
             // The popup of the colour picker is not the item itself.
             if (doc.editing() && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) doc.endEdit();
+        } else if (field.type == Field::Type::Text) {
+            std::string v = *text;
+            bool changed = ImGui::InputText("##v", &v, ImGuiInputTextFlags_CharsNoBlank);
+            // These would end the value in the scene file.
+            std::erase_if(v, [](char c) { return c == '#' || c == '='; });
+            track(changed && !v.empty(), v);
+        } else if (field.type == Field::Type::Script) {
+            if (ImGui::Button((*text + ".lua").c_str(), {-reset - 0.001f, 0})) openScript(*text);
+            ImGui::SetItemTooltip("edit it");
         } else {
             const std::string current = *shown.find(field.key);
             if (ImGui::BeginCombo("##v", current.c_str())) {
@@ -374,7 +403,8 @@ void Editor::inspector() {
 void Editor::files() {
     std::string open;
     if (ImGui::Begin("Files")) {
-        const float column = ImGui::GetContentRegionAvail().x / 2;
+        const bool scripts = session_->type->runsScripts();
+        const float column = ImGui::GetContentRegionAvail().x / (scripts ? 3 : 2) - ImGui::GetStyle().ItemSpacing.x;
         ImGui::BeginChild("scenes", {column, 0});
         ImGui::TextDisabled("scenes");
         ImGui::SameLine();
@@ -397,6 +427,16 @@ void Editor::files() {
         }
         ImGui::EndChild();
         ImGui::SameLine();
+        if (scripts) {
+            ImGui::BeginChild("scripts", {column, 0});
+            ImGui::TextDisabled("scripts");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("+ new")) askScript_ = true;
+            for (const std::string& name : session_->project.scripts())
+                if (ImGui::Selectable((name + ".lua").c_str(), name == session_->script)) openScript(name);
+            ImGui::EndChild();
+            ImGui::SameLine();
+        }
         ImGui::BeginChild("meshes");
         ImGui::TextDisabled("meshes, click to add");
         ImGui::BeginDisabled(session_->stage != nullptr || session_->scene.empty());
@@ -439,6 +479,61 @@ void Editor::console() {
     seen = lines.size();
 }
 
+void Editor::scriptPanel() {
+    Session& s = *session_;
+    if (s.script.empty()) return;
+    if (showScript_) ImGui::SetNextWindowFocus();
+    showScript_ = false;
+    ImGuiWindowFlags flags = s.scriptText != s.scriptSaved ? ImGuiWindowFlags_UnsavedDocument : 0;
+    if (ImGui::Begin("Script", nullptr, flags)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted((s.script + ".lua").c_str());
+        ImGui::SameLine();
+        if (accentButton("Save")) save();
+        ImGui::SameLine();
+        if (s.stage ? ImGui::Button("Stop") : ImGui::Button("Play")) {
+            s.stage ? stop() : play(false);
+            if (s.stage) ImGui::SetWindowFocus("Viewport");
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("F5 plays with what is here, saved or not");
+        ImGui::PushFont(static_cast<ImFont*>(codeFont_), 0);
+        ImGui::PushID(s.script.c_str());  // each script has its own cursor and undo
+        ImGui::InputTextMultiline("##code", &s.scriptText, {-1, -1}, ImGuiInputTextFlags_AllowTabInput);
+        ImGui::PopID();
+        ImGui::PopFont();
+    }
+    ImGui::End();
+}
+
+bool Editor::nameDialog(const char* title, bool& ask, const std::vector<std::string>& taken) {
+    if (ask) {
+        newName_.clear();
+        dialogError_.clear();
+        ImGui::OpenPopup(title);
+    }
+    ask = false;
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    bool go = ImGui::InputTextWithHint("##name", "name", &newName_, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (!dialogError_.empty()) ImGui::TextColored(kError, "%s", dialogError_.c_str());
+    go |= accentButton("Create");
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if (go) {
+        dialogError_ = !validName(newName_) ? "use letters, digits, - and _"
+                       : std::find(taken.begin(), taken.end(), newName_) != taken.end() ? "that name is taken" : "";
+        go = dialogError_.empty();
+    }
+    if (go || cancel) {
+        dialogError_.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+    return go;
+}
+
 void Editor::dialogs() {
     auto center = [] {
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -447,7 +542,7 @@ void Editor::dialogs() {
     askUnsaved_ = false;
     center();
     if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("%s has changes that are not saved.", session_->scene.c_str());
+        ImGui::TextUnformatted("There are changes that are not saved.");
         bool go = false;
         if (accentButton("Save")) go = save();
         ImGui::SameLine();
@@ -461,41 +556,18 @@ void Editor::dialogs() {
         if (action) action();
     }
 
-    if (askScene_) {
-        newScene_.clear();
-        dialogError_.clear();
-        ImGui::OpenPopup("New scene");
-    }
-    askScene_ = false;
-    center();
-    if (ImGui::BeginPopupModal("New scene", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        bool go = ImGui::InputTextWithHint("##name", "name", &newScene_, ImGuiInputTextFlags_EnterReturnsTrue);
-        if (!dialogError_.empty()) ImGui::TextColored(kError, "%s", dialogError_.c_str());
-        go |= accentButton("Create");
-        ImGui::SameLine();
-        bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
-        bool done = false;
-        if (go) {
-            try {
-                std::vector<std::string> scenes = session_->project.scenes();
-                if (!validName(newScene_)) throw std::runtime_error("use letters, digits, - and _");
-                if (std::find(scenes.begin(), scenes.end(), newScene_) != scenes.end())
-                    throw std::runtime_error("that name is taken");
-                std::istringstream text(session_->type->starterScene());
-                saveScene(session_->project.scenePath(newScene_), parseScene(text));
-                done = true;
-            } catch (const std::exception& e) {
-                dialogError_ = e.what();
-            }
-        }
-        if (done || cancel) {
-            dialogError_.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-        if (done) guarded([this, name = newScene_] { openScene(name); });
-    }
+    const bool scene = nameDialog("New scene", askScene_, session_ ? session_->project.scenes() : std::vector<std::string>{});
+    if (scene && attempt([&] {
+            writeText(session_->project.scenePath(newName_), session_->type->starterScene());
+        }))
+        guarded([this, name = newName_] { openScene(name); });
+    const bool script = nameDialog("New script", askScript_, session_ ? session_->project.scripts() : std::vector<std::string>{});
+    if (script && attempt([&] {
+            std::filesystem::create_directories(session_->project.folder + "/scripts");
+            writeText(session_->project.scriptPath(newName_),
+                      "-- " + newName_ + "\n\nfunction start()\nend\n\nfunction update(dt)\nend\n");
+        }))
+        openScript(newName_);
 
     if (showKeys_) ImGui::OpenPopup("Keys and mouse");
     showKeys_ = false;

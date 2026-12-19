@@ -1,7 +1,7 @@
 #include "scene_file.h"
+#include "project.h"
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -111,16 +111,9 @@ void writeScene(std::ostream& out, const std::vector<EntityDesc>& scene) {
 }
 
 void saveScene(const std::string& path, const std::vector<EntityDesc>& scene) {
-    const std::string temporary = path + ".tmp";
-    {
-        std::ofstream out(temporary);
-        writeScene(out, scene);
-        out.close();
-        if (!out) throw std::runtime_error("cannot write " + temporary);
-    }
-    std::error_code ec;
-    std::filesystem::rename(temporary, path, ec);
-    if (ec) throw std::runtime_error("cannot save " + path + ": " + ec.message());
+    std::ostringstream out;
+    writeScene(out, scene);
+    writeText(path, out.str());
 }
 
 }  // namespace kiln

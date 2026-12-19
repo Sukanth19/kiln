@@ -13,6 +13,15 @@ const std::vector<Field>& Level::moverFields() {
     return fields;
 }
 
+const std::vector<Field>& Level::scriptFields() {
+    using T = Field::Type;
+    static const std::vector<Field> fields = {
+        {"name", T::Text, "", "scripts find it with find(\"name\")"},
+        {"script", T::Script, "", "a lua file from the scripts folder"},
+    };
+    return fields;
+}
+
 const std::vector<Kind>& Level::basicKinds() {
     using T = Field::Type;
     static const std::vector<Kind> kinds = [] {
@@ -25,6 +34,7 @@ const std::vector<Kind>& Level::basicKinds() {
             {"mass", T::Number, "0", "0 never moves, anything else falls and can be pushed"},
             {"friction", T::Number, "0.6", "grip, for things with mass"},
             {"bounce", T::Number, "0", "0 is dead, 1 loses no speed"},
+            {"trigger", T::Flag, "", "lets things through, but scripts notice the touch"},
         };
         auto join = [](std::vector<Field> a, const std::vector<Field>& b) {
             a.insert(a.end(), b.begin(), b.end());
@@ -43,19 +53,29 @@ const std::vector<Kind>& Level::basicKinds() {
               {"radius", T::Number, "8", "how far it reaches", 0.1f}}},
             {"camera", "where the view starts when playing",
              {{"look", T::Vec3, "0,0,0", "the point it looks at"}}},
+            {"empty", "nothing to see, a place for a script", {}},
         };
     }();
     return kinds;
 }
 
 void Level::populate(const std::vector<EntityDesc>& scene, const MeshLookup& mesh) {
-    for (const EntityDesc& d : scene) {
-        Entity e = registry.create();
-        entities.push_back(e);
+    for (const EntityDesc& d : scene) entities.push_back(add(d, mesh));
+}
+
+Entity Level::add(const EntityDesc& d, const MeshLookup& mesh) {
+    Entity e = registry.create();
+    try {
         if (!spawn(e, d, mesh))
             throw std::runtime_error("line " + std::to_string(d.line) + ": unknown kind '" + d.kind + "'");
-        if (!registry.has<Transform>(e)) registry.add(e, Transform::at(d.position));
+    } catch (...) {
+        registry.destroy(e);
+        throw;
     }
+    if (!registry.has<Transform>(e)) registry.add(e, Transform::at(d.position));
+    const std::string *name = d.find("name"), *script = d.find("script");
+    registry.add(e, Tag{d.kind, name ? *name : "", script ? *script : ""});
+    return e;
 }
 
 bool Level::addMover(Entity e, const EntityDesc& d) {
@@ -83,14 +103,14 @@ bool Level::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
         Vec3 size = d.vec3("size", {1, 1, 1});
         if (mass <= 0) material.grid = 0.18f;
         registry.add(e, Transform::at(d.position, size));
-        registry.add(e, Collider::box(size));
+        registry.add(e, Collider::box(size, d.has("trigger")));
         registry.add(e, MeshRenderer{mesh("cube"), material});
         if (!addMover(e, d)) addBody();
     } else if (d.kind == "sphere") {
         float radius = d.number("radius", 0.5f);
         if (mass > 0) material.grid = -1;  // a stripe, so you can see it roll
         registry.add(e, Transform::at(d.position, Vec3{2, 2, 2} * radius));
-        registry.add(e, Collider::sphere(radius));
+        registry.add(e, Collider::sphere(radius, d.has("trigger")));
         registry.add(e, MeshRenderer{mesh("sphere"), material});
         addBody();
     } else if (d.kind == "mesh") {
@@ -102,7 +122,7 @@ bool Level::spawn(Entity e, const EntityDesc& d, const MeshLookup& mesh) {
         registry.add(e, PointLight{d.vec3("color", {1, 0.9f, 0.7f}) * d.number("strength", 1), d.number("radius", 8)});
     } else if (d.kind == "camera") {
         d.vec3("look", {});  // only checks it
-    } else {
+    } else if (d.kind != "empty") {
         return false;
     }
     return true;

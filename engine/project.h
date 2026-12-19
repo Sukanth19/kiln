@@ -4,7 +4,7 @@
 
 namespace kiln {
 
-/// A folder with a project.kiln file, scenes/ and meshes/.
+/// A folder with a project.kiln file, scenes/, meshes/ and scripts/.
 struct Project {
     std::string folder;
     std::string name;
@@ -15,17 +15,24 @@ struct Project {
     /// Names without extension, sorted. This is also the order of the levels.
     std::vector<std::string> scenes() const;
     std::vector<std::string> meshes() const;
+    std::string scriptPath(const std::string& script) const { return folder + "/scripts/" + script + ".lua"; }
+    std::vector<std::string> scripts() const;
     void save() const;
 
     /// These throw std::runtime_error.
     static Project load(const std::string& folder);
-    /// Makes the folder, the project file and a first scene.
+    /// Makes the folders, the project file and a first scene.
     static Project create(const std::string& parent, const std::string& name, const std::string& game,
                           const std::string& firstScene);
     /// Every project directly inside a folder, sorted by name. Broken ones are
     /// skipped and described in `problems`.
     static std::vector<Project> list(const std::string& parent, std::vector<std::string>& problems);
 };
+
+/// The whole file. Throws std::runtime_error.
+std::string readText(const std::string& path);
+/// Goes through a temporary file, so a failed save never harms the old one.
+void writeText(const std::string& path, const std::string& text);
 
 /// Names become file names and words in text files: letters, digits, - and _.
 bool validName(const std::string& name);

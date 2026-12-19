@@ -13,6 +13,8 @@ public:
     virtual std::string description() const = 0;
     /// Entity kinds that come on top of the basic ones.
     virtual std::vector<kiln::Kind> kinds() const { return {}; }
+    /// Whether entities with a `script` key do anything.
+    virtual bool runsScripts() const { return false; }
     /// A level to look at, not running.
     virtual std::unique_ptr<kiln::Level> load(const std::vector<kiln::EntityDesc>& scene,
                                               const kiln::MeshLookup& mesh) const = 0;
@@ -22,6 +24,8 @@ public:
     virtual void startTitle(kiln::Stage& stage, const std::string& scene) const { start(stage, scene, false); }
     /// Text of the first scene of a new project.
     virtual std::string starterScene() const = 0;
+    /// Scripts for a new project, as pairs of name and source.
+    virtual std::vector<std::pair<std::string, std::string>> starterScripts() const { return {}; }
 };
 
 const std::vector<std::unique_ptr<GameType>>& gameTypes();

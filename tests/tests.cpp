@@ -4,10 +4,13 @@
 #include "input.h"
 #include "mesh_data.h"
 #include "project.h"
+#include "script.h"
 #include "world.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <sstream>
 
 using namespace kiln;
@@ -255,6 +258,7 @@ static void testProjects(const std::string& folder) {
         // Every key that the inspector offers has to load with its default.
         std::vector<Kind> kinds = type->kinds();
         for (const Kind& k : Level::basicKinds()) kinds.push_back(k);
+        kinds.push_back({"empty", "", Level::scriptFields()});
         for (const Kind& k : kinds) {
             EntityDesc d;
             d.kind = k.name;
@@ -278,6 +282,123 @@ static void testProjects(const std::string& folder) {
     CHECK(problems.empty());
 }
 
+/// Runs a few scripts without a window. Each entity is `kind x y z keys`.
+struct ScriptRun {
+    Level level;
+    std::vector<std::string> printed, errors, drawn;
+    std::set<std::string> held;
+    std::string wentTo = "nowhere";
+    std::unique_ptr<ScriptHost> host;
+
+    ScriptRun(const std::string& scene, std::map<std::string, std::string> sources) {
+        std::istringstream in(scene);
+        level.populate(parseScene(in), noMesh);
+        ScriptServices s;
+        s.mesh = noMesh;
+        s.load = [sources](const std::string& name) {
+            if (!sources.contains(name)) throw std::runtime_error("no script " + name);
+            return sources.at(name);
+        };
+        s.log = [this](const std::string& t, bool error) { (error ? errors : printed).push_back(t); };
+        s.held = s.pressed = [this](const std::string& k) { return held.contains(k); };
+        s.text = [this](float, float, float, const std::string& t, Vec3) { drawn.push_back(t); };
+        s.goTo = [this](const std::string& name) { wentTo = name; };
+        host = std::make_unique<ScriptHost>(level, s);
+    }
+    void step(int count = 1) {
+        while (count-- > 0) {
+            level.rememberTransforms();
+            host->update(1.0f / 120);
+            level.physics.step(level.registry, 1.0f / 120);
+            host->contacts();
+        }
+    }
+    bool failedWith(const std::string& text) const {
+        return errors.size() == 1 && errors[0].find(text) != std::string::npos;
+    }
+};
+
+static void testScripts() {
+    {   // own variables for each entity, a shared table, start before update
+        ScriptRun run("empty 0 0 0 script=a\nempty 5 0 0 script=a\n",
+                      {{"a", "local n = 0\nmine = self.x\nfunction start() game.sum = (game.sum or 0) + mine + 1 end\n"
+                             "function update(dt) n = n + 1 if n == 3 then print(mine, game.sum) end end"}});
+        run.step(3);
+        CHECK(run.errors.empty() && run.printed.size() == 2);
+        CHECK(run.printed[0] == "0.0  7.0" && run.printed[1] == "5.0  7.0");
+    }
+    {   // moving, spawning, touching, destroying
+        ScriptRun run("box 0 -0.5 0 size=20,1,20 name=floor\nsphere 0 2 0 mass=2 name=ball script=ball\n",
+                      {{"ball", "function start() coin = spawn('sphere', 2, 0.5, 0, {trigger=true, name='coin', color={1,0,0}}) end\n"
+                                "function update() if self.grounded then self:push(0.2, 0, 0) end end\n"
+                                "function touch(o, speed) print(o.name, speed > 1) if o.name == 'coin' then o:destroy()"
+                                " print(coin.alive, find('coin')) end end"}});
+        run.step(400);
+        CHECK(run.errors.empty() && run.printed.size() == 3);
+        CHECK(run.printed.at(0) == "floor  true" && run.printed.at(2) == "false  nil");
+        CHECK(run.level.registry.count() == 2);
+    }
+    {   // input, text, scene changes
+        ScriptRun run("empty 0 0 0 script=a\n",
+                      {{"a", "function update() if key('w') then scene('two') end end function draw() text(0,0,1,'hi') end"}});
+        run.step();
+        CHECK(run.wentTo == "nowhere");
+        run.held.insert("w");
+        run.step();
+        run.host->draw();
+        CHECK(run.wentTo == "two" && run.drawn == std::vector<std::string>{"hi"} && run.errors.empty());
+    }
+    // Mistakes stop only the script that made them, and say where.
+    const std::map<std::string, std::string> bad = {
+        {"function update(", "a.lua:1"},
+        {"\nfunction update() local x = nil + 1 end", "a.lua:2"},
+        {"function update() while true do end end", "too long"},
+        {"function update() while true do pcall(function() while true do end end) end end", "too long"},
+        {"function update() local t = {} for i = 1, 1e9 do t[i] = ('x'):rep(1e6) .. i end end", "not enough memory"},
+        {"function update() self.x = 0/0 end", "finite"},
+        {"function update() text(0, 0, 1, 'x') end", "inside draw"},
+        {"function update() self:push(1, 0, 0) end", "mass"},
+        {"function update() spawn('nonsense', 0, 0, 0) end", "unknown kind"},
+        {"function update() spawn('empty', 0, 0, 0, {script='a'}) end", "too many"},
+        {"function update() self:destroy() print(self.x) end", "does not exist"},
+        {"io.open('/etc/passwd')", "io"},
+        {"load('return 1')", "load"},
+        {"error({})", "table"},
+    };
+    for (const auto& [source, expected] : bad) {
+        if (expected == "too many") continue;  // grows on purpose, checked below
+        ScriptRun run("empty 0 0 0 script=a\nempty 0 0 0 script=b\n",
+                      {{"a", source}, {"b", "function update() print('fine') end"}});
+        run.step(2);
+        if (!run.failedWith(expected)) std::printf("  wanted '%s', got '%s'\n", expected.c_str(), run.errors.empty() ? "" : run.errors[0].c_str());
+        CHECK(run.failedWith(expected) && run.host->failures() == 1 && run.printed.size() == 2);
+    }
+    {   // a script that multiplies itself hits the limit instead of the memory
+        ScriptRun run("empty 0 0 0 script=a\n", {{"a", "function update() spawn('empty', 0, 0, 0, {script='a'}) end"}});
+        for (int i = 0; i < 16 && run.errors.empty(); ++i) run.step();
+        CHECK(!run.errors.empty() && run.errors[0].find("too many") != std::string::npos);
+        CHECK(run.level.registry.count() <= 5000);
+    }
+    {   // the sample game: standing still, the hunter or the clock wins
+        const std::string folder = KILN_PROJECTS_DIR "/coins";
+        Project p = Project::load(folder);
+        std::map<std::string, std::string> sources;
+        for (const std::string& name : p.scripts()) sources[name] = readText(p.scriptPath(name));
+        ScriptRun run(readText(p.scenePath("main")), sources);
+        run.step(120 * 50);
+        run.host->draw();
+        CHECK(run.errors.empty());
+        CHECK(std::find(run.drawn.begin(), run.drawn.end(), "PRESS R TO PLAY AGAIN") != run.drawn.end());
+        // and a new project starts without errors
+        const GameType* lua = findGameType("lua");
+        auto starters = lua->starterScripts();
+        ScriptRun fresh(lua->starterScene(), {starters.begin(), starters.end()});
+        fresh.step(240);
+        fresh.host->draw();
+        CHECK(fresh.errors.empty() && fresh.printed.size() == 1);
+    }
+}
+
 static void testLevels() {
     for (int level = 1; level <= 3; ++level) {
         auto scene = loadScene(KILN_PROJECTS_DIR "/marble/scenes/level" + std::to_string(level) + ".scene");
@@ -299,6 +420,7 @@ int main() {
     testFiles();
     testInput();
     testRoundTrip();
+    testScripts();
     const auto folder = std::filesystem::temp_directory_path() / ("kiln-tests-" + std::to_string(SDL_GetTicksNS()) +
                                                                   "-" + std::to_string(SDL_GetCurrentThreadID()));
     std::filesystem::create_directories(folder);

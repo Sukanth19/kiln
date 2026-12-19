@@ -1,0 +1,3 @@
+name = coins
+game = lua
+start = main

@@ -1,0 +1,24 @@
+# collect the coins before the time is up. every rule is in the scripts folder
+camera 0 9 12 look=0,0,0
+empty 0 3 0 name=rules script=rules
+box 0 -0.5 0 size=18,1,18 color=0.42,0.52,0.48
+sphere 0 1 5 mass=1 friction=1 color=0.95,0.4,0.15 name=player script=player
+
+# walls
+box 0 0.5 -9.25 size=19,2,0.5 color=0.35,0.4,0.5
+box 0 0.5 9.25 size=19,2,0.5 color=0.35,0.4,0.5
+box -9.25 0.5 0 size=0.5,2,18 color=0.35,0.4,0.5
+box 9.25 0.5 0 size=0.5,2,18 color=0.35,0.4,0.5
+
+# things in the way
+box -4 0.5 -3 size=3,1,1 color=0.5,0.45,0.6
+box 4 0.5 2 size=1,1,4 color=0.5,0.45,0.6
+box 0 0.5 -6 mass=0.4 color=0.8,0.5,0.25
+box 1.05 0.5 -6 mass=0.4 color=0.8,0.5,0.25
+box 0.5 1.5 -6 mass=0.4 color=0.85,0.6,0.3
+
+# it hunts you
+sphere -6 0.6 -6 radius=0.6 mass=1 color=0.9,0.1,0.15 glow=0.6 name=hunter script=hunter
+
+light -5 3 4 color=1,0.8,0.5 strength=1.2
+light 5 3 -4 color=0.4,0.6,1 strength=1.2

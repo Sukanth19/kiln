@@ -348,7 +348,7 @@ static void testDocument(const std::string& folder) {
     Document doc;
     doc.open(path);
     CHECK(!doc.dirty() && doc.entities().size() == 2 && !doc.canUndo());
-    doc.select(1);
+    doc.select({1});
     for (int i = 1; i <= 5; ++i) doc.edit()->position.y = float(i);  // one drag
     doc.endEdit();
     CHECK(doc.dirty() && doc.selection()->position.y == 5);
@@ -356,23 +356,139 @@ static void testDocument(const std::string& folder) {
     CHECK(!doc.dirty() && !doc.canUndo() && doc.canRedo());
     doc.redo();
     doc.duplicate();
-    CHECK(doc.entities().size() == 3 && doc.selected() == 2 && doc.selection()->position.x == 2);
+    CHECK(doc.entities().size() == 3 && doc.selected() == std::vector<int>{2} && doc.selection()->position.x == 2);
     doc.beginEdit();
     doc.endEdit();  // nothing changed, so nothing to undo
     doc.undo();
-    CHECK(doc.entities().size() == 2 && doc.selection() == nullptr);
+    CHECK(doc.entities().size() == 2 && doc.selected() == std::vector<int>{1});  // as it was before
     doc.save();
     CHECK(!doc.dirty() && loadScene(path) == doc.entities());
     auto good = doc.entities();
-    doc.select(0);
+    doc.select({0});
     doc.add({"bad", {}, {}, "", "", 0});
     doc.reject(good);
-    CHECK(doc.entities() == good && !doc.dirty() && doc.selected() == 0);
+    CHECK(doc.entities() == good && !doc.dirty() && doc.selected() == std::vector<int>{0});
     doc.undo();
     CHECK(doc.entities()[1].position.y == 0);
-    doc.select(0);
+    doc.select({0});
     doc.removeSelected();
     CHECK(doc.entities().size() == 1 && doc.entities()[0].has("mass"));
+}
+
+static void testGroups(const std::string& folder) {
+    const std::string path = folder + "/groups.scene";
+    std::ofstream(path) << "box 0 0 0\nbox 2 0 0 to=2,4,0\nsphere 4 0 0\nlight 9 9 9\n";
+    Document doc;
+    doc.open(path);
+    using Indices = std::vector<int>;
+    auto groupAt = [&](size_t i) {
+        const std::string* g = doc.entities()[i].find("group");
+        return g ? *g : "";
+    };
+    doc.group();  // nothing selected, nothing happens
+    doc.select({0});
+    doc.group();
+    CHECK(!doc.dirty() && !doc.canUndo());
+    doc.toggle({2});
+    doc.toggle({1});
+    CHECK((doc.selected() == Indices{0, 1, 2}) && !doc.selection() && doc.pivot().x == 2 && !doc.edit());
+    doc.group();
+    CHECK(doc.selectedGroup() == "group" && groupAt(1) == "group" && groupAt(3).empty());
+    CHECK((doc.groupOf(1) == Indices{0, 1, 2}) && doc.groupOf(3) == Indices{3} && doc.groupOf(-1).empty());
+    const unsigned revision = doc.revision();
+    doc.group();  // it already is one
+    CHECK(doc.revision() == revision);
+
+    doc.duplicate();  // of all of it: a new group
+    CHECK((doc.selected() == Indices{3, 4, 5}) && doc.selectedGroup() == "group-2" && doc.entities().size() == 7);
+    doc.duplicate();
+    CHECK(doc.selectedGroup() == "group-3" && doc.entities()[6].position.x == 2);
+    doc.undo();
+    CHECK(doc.selectedGroup() == "group-2");  // what was selected comes back too
+    doc.undo();
+    CHECK((doc.selected() == Indices{0, 1, 2}));
+    doc.select({1});
+    CHECK(doc.selectedGroup().empty());
+    doc.duplicate();  // of one member: stays in the group
+    CHECK(groupAt(2) == "group" && doc.groupOf(0).size() == 4);
+    doc.undo();
+
+    // Many frames of dragging are one step back.
+    doc.select({0, 1, 2});
+    const Document::Entities before = doc.selectedEntities();
+    const auto good = doc.entities();
+    for (int i = 1; i <= 5; ++i) {
+        Document::Entities next = before;
+        for (EntityDesc& d : next) place(d, {0, float(i), 0}, {});
+        doc.editAll(next);
+    }
+    doc.endEdit();
+    CHECK(doc.entities()[2].position.y == 5 && doc.entities()[1].vec3("to", {}).y == 9 && doc.entities()[3].position.y == 9);
+    doc.undo();
+    CHECK(doc.entities() == good);
+
+    doc.ungroup();
+    CHECK(groupAt(0).empty() && doc.selected().size() == 3);
+    doc.undo();
+    doc.replaceSelected({{"empty", {7, 0, 0}, {}, "", "", 0}});
+    CHECK(doc.entities().size() == 2 && doc.selection() && doc.selection()->position.x == 7);
+    doc.undo();
+    doc.select({0, 1, 2});
+    doc.removeSelected();
+    CHECK(doc.entities().size() == 1 && doc.entities()[0].kind == "light" && doc.selected().empty());
+    doc.undo();
+    CHECK(doc.entities() == good);
+    doc.select({3, 3, 99, -4, 0});
+    CHECK((doc.selected() == Indices{0, 3}));
+    doc.save();  // the groups are in the file
+    Document again;
+    again.open(path);
+    CHECK(again.groupOf(0).size() == 3);
+}
+
+static void testPrefabs(const std::string& folder) {
+    Project p = Project::create(folder, "with-prefabs", "lua", "prefab 10 0 0 prefab=lamp rotation=0,90,0 name=first\n"
+                                                                "box 0 0 0\nprefab 0 5 0 prefab=pair\n");
+    std::filesystem::create_directories(p.folder + "/prefabs");
+    writeText(p.prefabPath("lamp"), "box 0 1 0 name=pole\nbox 2 2 0 to=4,2,0 rotation=0,10,0\n");
+    writeText(p.prefabPath("pair"), "prefab -1 0 0 prefab=lamp\nprefab 1 0 0 prefab=lamp\n");
+    CHECK((p.prefabs() == std::vector<std::string>{"lamp", "pair"}));
+    const std::vector<EntityDesc> all = p.scene("main");
+    CHECK(all.size() == 7 && std::none_of(all.begin(), all.end(), [](const EntityDesc& d) { return d.kind == "prefab"; }));
+    CHECK(near(all[0].position, {10, 1, 0}) && *all[0].find("name") == "first" && *all[3].find("name") == "pole");
+    // Turned by 90 degrees, x becomes -z. The points it knows turn too.
+    CHECK(near(all[1].position, {10, 2, -2}) && near(all[1].vec3("to", {}), {10, 2, -4}));
+    CHECK(std::fabs(all[1].vec3("rotation", {}).y - 100) < 0.01f);
+    CHECK(near(all[3].position, {-1, 6, 0}) && near(all[6].position, {3, 7, 0}));
+    const Expanded e = expand(loadScene(p.scenePath("main")), [&](const std::string& n) { return p.prefab(n); });
+    CHECK((e.owner == std::vector<int>{0, 0, 1, 2, 2, 2, 2}));
+
+    writeText(p.prefabPath("lamp"), "sphere 0 1 0\n");  // changes every copy
+    CHECK(p.scene("main").size() == 4 && p.scene("main")[3].kind == "sphere");
+
+    writeText(p.prefabPath("lamp"), "prefab 0 0 0 prefab=pair\n");  // a circle
+    CHECK(errorOf([&] { p.scene("main"); }).find("contains itself") != std::string::npos);
+    std::string many;
+    for (int i = 0; i < 100; ++i) many += "prefab 0 0 0 prefab=b\n";
+    writeText(p.prefabPath("b"), many);
+    for (char& c : many)
+        if (c == 'b') c = 'c';
+    CHECK(!errorOf([&] { p.scene("main"); }).empty());
+    for (const char* bad : {"prefab 0 0 0\n", "prefab 0 0 0 prefab=nothing\n", "prefab 0 0 0 prefab=../scenes/main\n"}) {
+        writeText(p.scenePath("main"), bad);
+        CHECK(!errorOf([&] { p.scene("main"); }).empty());
+    }
+
+    // Placing something and taking it back leads to where it was.
+    EntityDesc d;
+    d.kind = "box";
+    d.position = {1, 2, 3};
+    d.set("rotation", "20,30,40");
+    const Quat turn = fromDegrees({10, 70, -35});
+    EntityDesc moved = d;
+    place(moved, {5, -2, 8}, turn);
+    place(moved, -rotate(conjugate(turn), Vec3{5, -2, 8}), conjugate(turn));
+    CHECK(near(moved.position, d.position) && length(moved.vec3("rotation", {}) - Vec3{20, 30, 40}) < 0.02f);
 }
 
 static void testProjects(const std::string& folder) {
@@ -406,7 +522,7 @@ static void testProjects(const std::string& folder) {
     problems.clear();
     for (const Project& p : Project::list(KILN_PROJECTS_DIR, problems))
         for (const std::string& scene : p.scenes())
-            CHECK(errorOf([&] { findGameType(p.game)->load(loadScene(p.scenePath(scene)), noFiles); }) == "");
+            CHECK(errorOf([&] { findGameType(p.game)->load(p.scene(scene), noFiles); }) == "");
     CHECK(problems.empty());
 }
 
@@ -473,7 +589,7 @@ struct ScriptRun {
     std::string wentTo = "nowhere";
     std::unique_ptr<ScriptHost> host;
 
-    ScriptRun(const std::string& scene, std::map<std::string, std::string> sources) {
+    ScriptRun(const std::string& scene, std::map<std::string, std::string> sources, PrefabSource prefabs = nullptr) {
         std::istringstream in(scene);
         level.populate(parseScene(in), noFiles);
         ScriptServices s;
@@ -483,6 +599,12 @@ struct ScriptRun {
             return sources.at(name);
         };
         s.log = [this](const std::string& t, bool error) { (error ? errors : printed).push_back(t); };
+        s.prefab = prefabs ? prefabs : [](const std::string& name) {
+            if (name == "broken") return std::vector<EntityDesc>{{"box", {}, {}, "", "", 1}, {"nonsense", {}, {}, "", "", 2}};
+            if (name != "enemy") throw std::runtime_error("no prefab " + name);
+            std::istringstream text("box 0 1 0 name=body script=enemy\nsphere 1 2 0 name=eye\n");
+            return parseScene(text);
+        };
         s.held = s.pressed = [this](const std::string& k) { return held.contains(k); };
         s.text = [this](float, float, float, const std::string& t, Vec3) { drawn.push_back(t); };
         s.goTo = [this](const std::string& name) { wentTo = name; };
@@ -520,6 +642,21 @@ static void testScripts() {
         CHECK(run.errors.empty() && run.printed.size() == 3);
         CHECK(run.printed.at(0) == "floor  true" && run.printed.at(2) == "false  nil");
         CHECK(run.level.registry.count() == 2);
+    }
+    {   // prefabs: all of it appears, its scripts run, and a mistake leaves nothing behind
+        ScriptRun run("empty 0 0 0 script=a\n",
+                      {{"a", "function start()\n local e = spawn('prefab', 5, 0, 0, {prefab='enemy', rotation={0,90,0}, name='boss'})\n"
+                             " print(e.name, e.x, e.y, math.floor(find('eye').z + 0.5))\n"
+                             " print(pcall(spawn, 'prefab', 0, 0, 0, {prefab='broken'}))\n"
+                             " print(pcall(spawn, 'prefab', 0, 0, 0, {prefab='no'}))\nend"},
+                       {"enemy", "function update() if not said then said = true print('hello from ' .. self.name) end end"}});
+        run.step(3);
+        CHECK(run.errors.empty() && run.level.registry.count() == 3 && run.printed.size() == 4);
+        if (run.printed.size() == 4) {
+            CHECK(run.printed[0] == "boss  5.0  1.0  -1");
+            CHECK(run.printed[1].find("unknown kind") != std::string::npos && run.printed[2].find("no prefab no") != std::string::npos);
+            CHECK(run.printed[3] == "hello from boss");
+        }
     }
     {   // turning and spinning, rotation in scenes and in spawn
         ScriptRun run("box 0 0 0 size=1,1,1 rotation=0,0,90 to=0,9,0 speed=0.001 script=a\nbox 5 0 0 script=b\n",
@@ -584,7 +721,7 @@ static void testScripts() {
         Project p = Project::load(folder);
         std::map<std::string, std::string> sources;
         for (const std::string& name : p.scripts()) sources[name] = readText(p.scriptPath(name));
-        ScriptRun run(readText(p.scenePath("main")), sources);
+        ScriptRun run(readText(p.scenePath("main")), sources, [p](const std::string& name) { return p.prefab(name); });
         run.step(120 * 50);
         run.host->draw();
         CHECK(run.errors.empty());
@@ -688,7 +825,7 @@ static void testSound() {
 
 static void testSandbox() {
     // The wall and the tower of the sample stand still until something hits them.
-    const auto scene = loadScene(KILN_PROJECTS_DIR "/sandbox/scenes/blocks.scene");
+    const auto scene = Project::load(KILN_PROJECTS_DIR "/sandbox").scene("blocks");
     Level level;
     level.populate(scene, noFiles);
     Registry& r = level.registry;
@@ -769,6 +906,9 @@ int main() {
     std::filesystem::create_directories(folder);
     testDocument(folder.string());
     testProjects(folder.string());
+    testGroups(folder.string());
+    std::filesystem::create_directories(folder.string() + "/prefabs");
+    testPrefabs(folder.string() + "/prefabs");
     testManagingProjects(folder.string() + "/managing");
     std::filesystem::remove_all(folder);
     testSandbox();

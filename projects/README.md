@@ -6,6 +6,7 @@ A project is a folder in here:
 my-game/
   project.kiln     name, game and start scene, sample = yes protects it from deleting
   scenes/*.scene   sorted by name, which is also the order of the levels
+  prefabs/*.scene  things to place in scenes, see below
   meshes/*.obj
   textures/*.png
   sounds/*.wav
@@ -31,6 +32,7 @@ are centres.
 | `emitter` | `rate` `rotation=x,y,z` `color=r,g,b` `glow=1` `spread` `speed` `size` `life` `gravity`: a stream of particles, upwards unless it is turned |
 | `camera` | `look=x,y,z`, where the view starts |
 | `empty` | nothing to see, a place for a script |
+| `prefab` | `prefab=name` `rotation=x,y,z`: a copy of `prefabs/name.scene` |
 
 - look: `color=r,g,b` `texture=name` `roughness` `glow`. Boxes also take `tile`, the
   units until the texture repeats
@@ -40,6 +42,16 @@ are centres.
 - in lua projects every kind takes `name` and `script`
 - moving: `to=x,y,z` is the other end, `speed` in units per second, `pause` is the
   rest at each end in seconds
+
+## prefabs and groups
+
+A prefab is written like a scene, around the point 0 0 0. Each `prefab` line puts a copy
+of it somewhere, so changing the file changes every copy. Prefabs can contain others, but
+not themselves. A `name` on the line goes to the first entity of the copy.
+
+Every kind takes `group=name`. The editor selects, moves and turns everything with the
+same name together. Nothing changes while playing: things in a group do not follow
+each other.
 
 ## extra kinds in marble projects
 

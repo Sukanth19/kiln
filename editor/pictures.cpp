@@ -40,7 +40,7 @@ unsigned Pictures::ofProject(const Project& project) {
 unsigned Pictures::drawProject(const Project& project) {
     const GameType* type = findGameType(project.game);
     if (!type) return 0;
-    const std::vector<EntityDesc> scene = loadScene(project.scenePath(project.start));
+    const std::vector<EntityDesc> scene = project.scene(project.start);
     Assets assets(project.folder, renderer_);
     const std::unique_ptr<Level> level = type->load(scene, assets);
     for (int i = 0; i < 90; ++i) level->moveParticles(1.0f / 60);  // a fire should burn

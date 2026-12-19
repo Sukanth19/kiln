@@ -42,6 +42,7 @@ Every entity runs its own copy of the script, so its variables are private. The 
 | `find(name)` | an entity, or nil |
 | `find_all(name)` | a list |
 | `spawn(kind, x, y, z, {key = value})` | same kinds and keys as in a scene, `{1, 2, 3}` for vectors |
+| `spawn("prefab", x, y, z, {prefab = "name"})` | a copy of a prefab. Returns its first entity |
 | `burst(x, y, z, {key = value})` | a puff of particles. Keys: `count` `color` `speed` `size` `life` `gravity`, `direction` with `spread` from 0 to 1, and `glow=true` for sparks |
 | `distance(a, b)` | between two entities |
 | `key(name)` | is it held: `"w"`, `"space"`, `"left"` |

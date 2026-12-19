@@ -24,6 +24,7 @@ It comes with three sample projects:
 - **Editor** with a 3D viewport, tools to move, rotate and scale, inspector, undo, files and a console
 - **Play in the editor**, with pause and single steps, also with unsaved changes
 - **Lua scripts** for game logic, written in the editor, see [docs/scripting.md](docs/scripting.md)
+- **Prefabs and groups**: build something once and place many copies, or move things together
 - **Projects** made, copied, renamed and deleted in the editor, stored as plain text
 - **Particles and glow** for fire, dust and sparks
 - **Textures** from PNG files and **sounds** from WAV files
@@ -58,6 +59,8 @@ cmake --build build
 
 ### Using the editor
 
+![the project list](docs/projects.webp)
+
 Pick a project or make a new one. The `...` button of a project copies, renames or
 deletes it. Deleted projects go to the trash of your desktop, so you can get them back.
 The samples cannot be deleted, but you can copy one and change the copy.
@@ -65,14 +68,20 @@ The samples cannot be deleted, but you can copy one and change the copy.
 Click things to select them, drag the arrows to
 move them, change the rest in the inspector and press F5 to play.
 
+Select several things with ctrl and press Ctrl+G to make them a group, which moves,
+turns and copies as one. *Make prefab* saves the selection in the project instead: click
+it in the files panel to place more copies, and *Edit prefab* changes all of them.
+
 | key | action |
 |---|---|
-| left click | select |
+| left click | select, with ctrl to add more |
+| double click | pick one thing out of a group |
 | right drag | look around, with WASD and QE to fly |
 | middle drag, wheel | pan, go closer |
 | W, E, R | move, rotate, scale |
 | F | focus the selection |
 | Ctrl+D, Del | duplicate, delete |
+| Ctrl+G, Ctrl+Shift+G | group, ungroup |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Ctrl+S | save |
 | F5 | play or stop |
@@ -108,6 +117,12 @@ The editor never changes live entities. It edits the lines of the scene file in
 memory and builds the level from them again after each change. That makes undo
 simple, as every step is only a copy of that list, and what you see is always
 exactly what gets saved. Comments in the file survive too.
+
+A prefab is a small scene of its own, placed with one line: `prefab 3 0 -2 prefab=lamp
+rotation=0,90,0`. Before a level is built, that line is replaced by the entities of the
+prefab, moved and turned into place, so games never have to know about prefabs. The
+editor remembers which line each entity came from, and selects the whole copy.
+A group is only a `group=name` on each member.
 
 A game can be shown in a window or in the editor's viewport without knowing which,
 because both hand it a `Stage`.
@@ -287,6 +302,7 @@ engine/            the engine, knows nothing about the games or the editor
   physics.*          collision and solver
   level.*            builds entities from a scene, the basic kinds
   scene_file.*       reads and writes scenes
+  prefab.*           fills prefabs into scenes
   project.*          project folders
   script.*           runs lua scripts
   particles.*        dust and sparks

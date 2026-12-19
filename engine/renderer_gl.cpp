@@ -460,6 +460,7 @@ struct Renderer::Impl {
     /// One call for each run of the same texture. Queues are sorted by it.
     void drawTextured() {
         for (GpuMesh& m : meshes) {
+            if (m.queue.empty()) continue;  // also those that were destroyed
             glBindVertexArray(m.vao);
             glBindBuffer(GL_ARRAY_BUFFER, m.instances);
             for (size_t first = 0, last; first < m.queue.size(); first = last) {

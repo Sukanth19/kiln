@@ -2,6 +2,7 @@
 #include "assets.h"
 #include "input.h"
 #include "level.h"
+#include "prefab.h"
 #include "renderer.h"
 #include <functional>
 #include <memory>
@@ -37,8 +38,10 @@ public:
     Renderer& renderer;
     Assets& assets;
     Audio& audio;
-    /// Where scenes come from. The editor returns what is being edited.
+    /// Where scenes come from, with all prefabs filled in. The editor returns
+    /// what is being edited.
     std::function<std::vector<EntityDesc>(const std::string&)> loadScene;
+    PrefabSource loadPrefab;  // for scripts that spawn them
     /// Source of a lua script by name.
     std::function<std::string(const std::string&)> loadScript;
     std::vector<std::string> scenes;  // in order

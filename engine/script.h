@@ -1,5 +1,6 @@
 #pragma once
 #include "level.h"
+#include "prefab.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -9,6 +10,7 @@ namespace kiln {
 /// What scripts can reach outside of the level. Anything left empty does
 /// nothing, so scripts also run in tests without a window.
 struct ScriptServices {
+    PrefabSource prefab;  // for spawn("prefab", ...)
     std::function<std::string(const std::string&)> load;  // name -> source, throws if missing
     std::function<void(const std::string&, bool error)> log;
     std::function<bool(const std::string& key)> held, pressed;

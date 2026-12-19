@@ -5,6 +5,8 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <map>
+#include <numeric>
 
 using namespace kiln;
 
@@ -28,6 +30,11 @@ bool dangerButton(const char* label) {
     ImGui::PopStyleColor(2);
     return clicked;
 }
+void selectAll(Document& doc) {
+    std::vector<int> all(doc.entities().size());
+    std::iota(all.begin(), all.end(), 0);
+    doc.select(all);
+}
 void dimmed(const std::string& text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%s", text.c_str());
@@ -41,6 +48,14 @@ std::string ago(std::filesystem::file_time_type time) {
     if (minutes < 60) return text(minutes, "minute");
     if (minutes < 60 * 24) return text(minutes / 60, "hour");
     return text(minutes / (60 * 24), "day");
+}
+/// What tells an entity apart from others of its kind.
+std::string detailOf(const EntityDesc& d) {
+    if (const std::string* name = d.find("name")) return *name;
+    if (const std::string* prefab = d.find("prefab")) return *prefab;
+    if (const std::string* script = d.find("script")) return *script + ".lua";
+    if (const std::string* mesh = d.find("mesh")) return *mesh;
+    return formatVec3(d.position);
 }
 void heading(const char* text, float scale) {
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * scale);
@@ -292,13 +307,48 @@ void Editor::projectDialogs() {
 }
 
 void Editor::addMenu() {
-    size_t own = session_->kinds.size() - Level::basicKinds().size();
-    for (size_t i = 0; i < session_->kinds.size(); ++i) {
+    const size_t last = session_->kinds.size() - 1;  // prefab, which comes below
+    const size_t own = last - Level::basicKinds().size();
+    for (size_t i = 0; i < last; ++i) {
         if (i == own && own > 0) ImGui::Separator();
         const Kind& k = session_->kinds[i];
         if (ImGui::MenuItem(k.name.c_str())) addEntity(k.name);
         ImGui::SetItemTooltip("%s", k.help.c_str());
     }
+    ImGui::Separator();
+    if (ImGui::BeginMenu("prefab")) {
+        const std::vector<std::string> prefabs = session_->project.prefabs();
+        for (const std::string& name : prefabs)
+            if (ImGui::MenuItem(name.c_str())) addPrefab(name);
+        if (prefabs.empty()) ImGui::TextDisabled("select something and pick Make prefab");
+        ImGui::EndMenu();
+    }
+}
+
+std::function<void()> Editor::objectMenu() {
+    std::function<void()> action;
+    Document& doc = session_->document;
+    const bool editable = !session_->stage, any = !doc.selected().empty();
+    const EntityDesc* d = doc.selection();
+    const bool grouped = std::any_of(doc.selected().begin(), doc.selected().end(),
+                                     [&](int i) { return doc.entities()[size_t(i)].has("group"); });
+    auto item = [&](const char* label, const char* keys, bool enabled) { return ImGui::MenuItem(label, keys, false, enabled); };
+    if (item("Duplicate", "Ctrl+D", editable && any)) action = [&doc] { doc.duplicate(); };
+    if (item("Delete", "Del", editable && any)) action = [&doc] { doc.removeSelected(); };
+    ImGui::Separator();
+    if (item("Group", "Ctrl+G", editable && doc.selected().size() > 1 && doc.selectedGroup().empty()))
+        action = [&doc] { doc.group(); };
+    if (item("Ungroup", "Ctrl+Shift+G", editable && grouped)) action = [&doc] { doc.ungroup(); };
+    ImGui::Separator();
+    if (d && d->kind == "prefab") {
+        if (item("Edit prefab", nullptr, editable))
+            action = [this, name = *d->find("prefab")] { guarded([this, name] { openScene(name, true); }); };
+        if (item("Unpack prefab", nullptr, editable)) action = [this] { unpackPrefab(); };
+        ImGui::SetItemTooltip("turns this copy into normal objects");
+    } else if (item("Make prefab...", nullptr, editable && any)) {
+        action = [this] { askPrefab_ = true; };
+    }
+    return action;
 }
 
 void Editor::menuBar() {
@@ -321,8 +371,8 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, editable && doc.canUndo())) doc.undo();
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, editable && doc.canRedo())) doc.redo();
         ImGui::Separator();
-        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, editable && doc.selection())) doc.duplicate();
-        if (ImGui::MenuItem("Delete", "Del", false, editable && doc.selection())) doc.removeSelected();
+        if (ImGui::MenuItem("Select all", "Ctrl+A", false, editable)) selectAll(doc);
+        if (auto action = objectMenu()) action();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Add", editable)) {
@@ -342,7 +392,7 @@ void Editor::menuBar() {
         if (ImGui::MenuItem("Keys and mouse", "F1")) showKeys_ = true;
         ImGui::EndMenu();
     }
-    std::string title = session_->project.name + " / " + session_->scene + (unsaved() ? " *" : "");
+    std::string title = session_->project.name + (session_->inPrefab ? " / prefab " : " / ") + session_->scene + (unsaved() ? " *" : "");
     float x = (ImGui::GetWindowWidth() - ImGui::CalcTextSize(title.c_str()).x) / 2;
     ImGui::SameLine(std::max(x, ImGui::GetCursorPosX() + 20));
     ImGui::TextDisabled("%s", title.c_str());
@@ -374,7 +424,10 @@ void Editor::shortcuts() {
     if (chord(ImGuiMod_Ctrl | ImGuiKey_Y) || chord(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) doc.redo();
     if (chord(ImGuiMod_Ctrl | ImGuiKey_D)) doc.duplicate();
     if (chord(ImGuiKey_Delete)) doc.removeSelected();
-    if (chord(ImGuiKey_Escape)) doc.select(-1);
+    if (chord(ImGuiMod_Ctrl | ImGuiKey_A)) selectAll(doc);
+    if (chord(ImGuiMod_Ctrl | ImGuiKey_G)) doc.group();
+    if (chord(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_G)) doc.ungroup();
+    if (chord(ImGuiKey_Escape)) doc.select({});
     if (chord(ImGuiKey_F)) frameSelection();
     if (chord(ImGuiKey_W)) tool_ = Tool::Move;
     if (chord(ImGuiKey_E)) tool_ = Tool::Rotate;
@@ -422,28 +475,39 @@ void Editor::sceneTree() {
                    }) != text.end();
         };
         std::function<void()> action;  // from the menu, after the list is drawn
-        ImGui::BeginChild("list");
-        for (int i = 0; i < int(doc.entities().size()); ++i) {
-            const EntityDesc& d = doc.entities()[size_t(i)];
-            const std::string* name = d.find("name");
-            const std::string *script = d.find("script"), *mesh = d.find("mesh");
-            const std::string detail = name ? *name : script ? *script + ".lua" : mesh ? *mesh : formatVec3(d.position);
-            if (!treeFilter_.empty() && !contains(d.kind) && !contains(detail)) continue;
-            ImGui::PushID(i);
-            if (ImGui::Selectable("##row", doc.selected() == i, ImGuiSelectableFlags_AllowDoubleClick)) {
-                doc.select(i);
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) frameSelection();
+        // Ctrl adds one, shift everything from the last one that was clicked.
+        auto choose = [&](const std::vector<int>& items) {
+            static int anchor = 0;
+            const ImGuiIO& io = ImGui::GetIO();
+            if (io.KeyCtrl) {
+                doc.toggle(items);
+            } else if (io.KeyShift && !doc.selected().empty()) {
+                std::vector<int> range = items;
+                for (int i = std::min(anchor, items.front()); i <= std::max(anchor, items.back()); ++i) range.push_back(i);
+                doc.select(range);
+                return;  // the next one starts from the same place
+            } else {
+                doc.select(items);
             }
+            anchor = items.front();
+        };
+        auto mouse = [&](const std::vector<int>& items) {
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) frameSelection();
             if (ImGui::BeginPopupContextItem("menu")) {
-                if (ImGui::IsWindowAppearing()) doc.select(i);
+                if (ImGui::IsWindowAppearing() && !doc.isSelected(items.front())) doc.select(items);
                 if (ImGui::MenuItem("Focus", "F")) frameSelection();
-                ImGui::BeginDisabled(session_->stage != nullptr);
-                if (ImGui::MenuItem("Duplicate", "Ctrl+D")) action = [&doc] { doc.duplicate(); };
-                if (ImGui::MenuItem("Delete", "Del")) action = [&doc] { doc.removeSelected(); };
-                ImGui::EndDisabled();
+                if (auto picked = objectMenu()) action = picked;
                 ImGui::EndPopup();
             }
-            if (scrollTree_ && doc.selected() == i) {
+        };
+        // The first thing that a line of the scene became.
+        const std::vector<int>& owner = session_->levelSource.owner;
+        auto row = [&](int i) {
+            const EntityDesc& d = doc.entities()[size_t(i)];
+            ImGui::PushID(i);
+            if (ImGui::Selectable("##row", doc.isSelected(i), ImGuiSelectableFlags_AllowDoubleClick)) choose({i});
+            mouse({i});
+            if (scrollTree_ && doc.isSelected(i)) {
                 ImGui::SetScrollHereY();
                 scrollTree_ = false;
             }
@@ -453,8 +517,9 @@ void Editor::sceneTree() {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const ImVec2 middle{at.x + size * 0.4f, at.y + size * 0.5f};
             ImVec4 color{0.55f, 0.53f, 0.51f, 1};
-            if (Level* level = session_->level.get(); level && size_t(i) < level->entities.size()) {
-                const Entity e = level->entities[size_t(i)];
+            const size_t first = size_t(std::lower_bound(owner.begin(), owner.end(), i) - owner.begin());
+            if (Level* level = session_->level.get(); level && first < owner.size() && owner[first] == i) {
+                const Entity e = level->entities[first];
                 if (const MeshRenderer* m = level->registry.tryGet<MeshRenderer>(e))
                     color = {m->material.color.x, m->material.color.y, m->material.color.z, 1};
                 else if (const PointLight* l = level->registry.tryGet<PointLight>(e))
@@ -465,8 +530,46 @@ void Editor::sceneTree() {
             ImGui::SameLine(0, size * 0.2f);
             ImGui::TextUnformatted(d.kind.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", detail.c_str());
+            ImGui::TextDisabled("%s", detailOf(d).c_str());
             ImGui::PopID();
+        };
+
+        std::map<std::string, std::vector<int>> groups;
+        for (int i = 0; i < int(doc.entities().size()); ++i)
+            if (const std::string* group = doc.entities()[size_t(i)].find("group")) groups[*group].push_back(i);
+        ImGui::BeginChild("list");
+        for (int i = 0; i < int(doc.entities().size()); ++i) {
+            const EntityDesc& d = doc.entities()[size_t(i)];
+            const std::string* group = d.find("group");
+            if (!treeFilter_.empty()) {  // matches without their groups
+                if (contains(d.kind) || contains(detailOf(d)) || (group && contains(*group))) row(i);
+                continue;
+            }
+            if (!group) {
+                row(i);
+                continue;
+            }
+            const std::vector<int>& members = groups[*group];
+            if (members.front() != i) continue;  // it was drawn with the first one
+            const auto chosen = std::count_if(members.begin(), members.end(), [&](int k) { return doc.isSelected(k); });
+            const bool whole = size_t(chosen) == members.size();
+            if (scrollTree_ && chosen > 0 && !whole) ImGui::SetNextItemOpen(true);
+            const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
+                                             (whole ? ImGuiTreeNodeFlags_Selected : 0);
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {0, 0});  // the arrow goes where others have their dot
+            const bool open = ImGui::TreeNodeEx(group->c_str(), flags, "%s", group->c_str());
+            ImGui::PopStyleVar();
+            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) choose(members);
+            if (scrollTree_ && whole) {
+                ImGui::SetScrollHereY();
+                scrollTree_ = false;
+            }
+            mouse(members);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu", members.size());
+            if (!open) continue;
+            for (int k : members) row(k);
+            ImGui::TreePop();
         }
         ImGui::EndChild();
         if (action) action();
@@ -568,18 +671,80 @@ void Editor::fieldEditor(const Field& field) {
     ImGui::PopID();
 }
 
+void Editor::inspectMany() {
+    Document& doc = session_->document;
+    const std::string group = doc.selectedGroup();
+    const std::string count = std::to_string(doc.selected().size()) + " objects";
+    heading(group.empty() ? count.c_str() : group.c_str(), 1.25f);
+    if (group.empty()) dimmed("selected together. group them to keep them together.");
+    else dimmed("a group of " + count + ". double click one in the viewport to pick only that.");
+    ImGui::Separator();
+    if (ImGui::BeginTable("many", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5);
+        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+        auto label = [](const char* text) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(text);
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-0.001f);
+        };
+        if (!group.empty()) {
+            label("name");
+            ImGui::PushID(group.c_str());
+            if (!ImGui::IsAnyItemActive()) groupName_ = group;
+            ImGui::InputText("##group", &groupName_, ImGuiInputTextFlags_CharsNoBlank);
+            if (ImGui::IsItemDeactivatedAfterEdit() && groupName_ != group && validName(groupName_)) {
+                Document::Entities next = doc.selectedEntities();
+                const std::string name = doc.freeGroup(groupName_);
+                for (EntityDesc& d : next) d.set("group", name);
+                doc.editAll(next);
+                doc.endEdit();
+            }
+            ImGui::PopID();
+        }
+        label("position");
+        const Vec3 before = doc.pivot();
+        Vec3 p = before;
+        if (ImGui::DragFloat3("##position", &p.x, 0.05f, 0, 0, "%.2f") && !(p == before)) {
+            Document::Entities next = doc.selectedEntities();
+            for (EntityDesc& d : next) place(d, p - before, {});
+            doc.editAll(next);
+        }
+        if (ImGui::IsItemDeactivated()) doc.endEdit();
+        ImGui::EndTable();
+    }
+    ImGui::Separator();
+    const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+    if (group.empty() ? accentButton("Group", {half, 0}) : ImGui::Button("Ungroup", {half, 0}))
+        group.empty() ? doc.group() : doc.ungroup();
+    ImGui::SameLine();
+    if (ImGui::Button("Make prefab...", {half, 0})) askPrefab_ = true;
+    if (ImGui::Button("Duplicate", {half, 0})) doc.duplicate();
+    ImGui::SameLine();
+    if (ImGui::Button("Delete", {half, 0})) doc.removeSelected();
+}
+
 void Editor::inspector() {
+    std::string edit;  // a prefab to open
     if (ImGui::Begin("Inspector")) {
         Document& doc = session_->document;
         const EntityDesc* d = doc.selection();
         const Kind* kind = d ? findKind(d->kind) : nullptr;
-        if (!d) {
+        if (doc.selected().size() > 1) {
+            ImGui::BeginDisabled(session_->stage != nullptr);
+            inspectMany();
+            ImGui::EndDisabled();
+        } else if (!d) {
             ImGui::TextDisabled("nothing selected");
-            ImGui::TextWrapped("Click something in the viewport or the scene list. Use + Add to put in something new.");
+            ImGui::TextWrapped("Click something in the viewport or the scene list. Hold ctrl for more than one. "
+                               "Use + Add to put in something new.");
         } else {
             if (session_->stage) ImGui::TextColored(kAccent, "playing. stop to edit.");
             ImGui::BeginDisabled(session_->stage != nullptr);
-            heading(d->kind.c_str(), 1.25f);
+            const bool prefab = d->kind == "prefab" && d->has("prefab");
+            heading((prefab ? "prefab " + *d->find("prefab") : d->kind).c_str(), 1.25f);
             if (kind) {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 ImGui::TextWrapped("%s", kind->help.c_str());
@@ -587,7 +752,7 @@ void Editor::inspector() {
             }
             ImGui::Separator();
             // The id keeps a text box from carrying over to the next selection.
-            ImGui::PushID(doc.selected());
+            ImGui::PushID(doc.selected()[0]);
             auto table = [&](const char* id) {
                 if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false;
                 ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5);
@@ -635,14 +800,24 @@ void Editor::inspector() {
             if (ImGui::Button("Duplicate", {half, 0})) doc.duplicate();
             ImGui::SameLine();
             if (ImGui::Button("Delete", {half, 0})) doc.removeSelected();
+            if (prefab) {
+                if (accentButton("Edit prefab", {half, 0})) edit = *before.find("prefab");
+                ImGui::SetItemTooltip("changes every copy of it");
+                ImGui::SameLine();
+                if (ImGui::Button("Unpack", {half, 0})) unpackPrefab();
+                ImGui::SetItemTooltip("turns this copy into normal objects");
+            } else if (ImGui::Button("Make prefab...", {-0.001f, 0})) {
+                askPrefab_ = true;
+            }
             ImGui::EndDisabled();
         }
     }
     ImGui::End();
+    if (!edit.empty()) guarded([this, edit] { openScene(edit, true); });
 }
 
 void Editor::files() {
-    std::string open;
+    std::string open, openPrefab;
     if (ImGui::Begin("Files")) {
         const bool scripts = session_->type->runsScripts();
         const float column = ImGui::GetContentRegionAvail().x / (scripts ? 4 : 3) - ImGui::GetStyle().ItemSpacing.x;
@@ -651,7 +826,8 @@ void Editor::files() {
         ImGui::SameLine();
         if (ImGui::SmallButton("+ new")) askScene_ = true;
         for (const std::string& name : session_->project.scenes()) {
-            if (ImGui::Selectable(name.c_str(), name == session_->scene) && name != session_->scene) open = name;
+            const bool current = !session_->inPrefab && name == session_->scene;
+            if (ImGui::Selectable(name.c_str(), current) && !current) open = name;
             if (ImGui::BeginPopupContextItem()) {
                 if (ImGui::MenuItem("Open")) open = name;
                 if (ImGui::MenuItem("Use as start scene", nullptr, name == session_->project.start))
@@ -678,20 +854,30 @@ void Editor::files() {
             ImGui::EndChild();
             ImGui::SameLine();
         }
-        ImGui::BeginChild("meshes", {column, 0});
-        ImGui::TextDisabled("meshes, click to add");
-        ImGui::BeginDisabled(session_->stage != nullptr || session_->scene.empty());
-        for (const std::string& name : session_->project.meshes())
-            if (ImGui::Selectable((name + ".obj").c_str())) {
+        ImGui::BeginChild("prefabs", {column, 0});
+        const bool frozen = session_->stage != nullptr || session_->scene.empty();
+        const std::vector<std::string> prefabs = session_->project.prefabs(), meshes = session_->project.meshes();
+        ImGui::TextDisabled("prefabs, click to add");
+        for (const std::string& name : prefabs) {
+            const bool current = session_->inPrefab && name == session_->scene;
+            if (ImGui::Selectable(name.c_str(), current) && !frozen && !current) addPrefab(name);
+            if (ImGui::BeginPopupContextItem()) {
+                if (ImGui::MenuItem("Add a copy", nullptr, false, !frozen && !current)) addPrefab(name);
+                if (ImGui::MenuItem("Edit", nullptr, false, !current)) openPrefab = name;
+                ImGui::EndPopup();
+            }
+        }
+        if (prefabs.empty()) dimmed("none yet");
+        if (!meshes.empty()) ImGui::TextDisabled("meshes, click to add");
+        for (const std::string& name : meshes)
+            if (ImGui::Selectable((name + ".obj").c_str()) && !frozen) {
                 EntityDesc d;
                 d.kind = "mesh";
                 d.set("mesh", name);
-                Vec3 p = eye_ + cameraForward() * 10;
-                for (int i = 0; i < 3; ++i) d.position[i] = std::round(p[i] * 2) / 2;
+                d.position = inFront();
                 session_->document.add(std::move(d));
                 scrollTree_ = true;
             }
-        ImGui::EndDisabled();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("textures");
@@ -723,6 +909,7 @@ void Editor::files() {
     ImGui::End();
     if (showFiles_ > 0 && --showFiles_ == 0) ImGui::SetWindowFocus("Files");
     if (!open.empty()) guarded([this, open] { openScene(open); });
+    else if (!openPrefab.empty()) guarded([this, openPrefab] { openScene(openPrefab, true); });
 }
 
 void Editor::console() {
@@ -838,15 +1025,20 @@ void Editor::dialogs() {
         }))
         openScript(newName_);
 
+    if (nameDialog("Make prefab", askPrefab_, session_ ? session_->project.prefabs() : std::vector<std::string>{}))
+        makePrefab(newName_);
+
     if (showKeys_) ImGui::OpenPopup("Keys and mouse");
     showKeys_ = false;
     center();
     bool open = true;
     if (ImGui::BeginPopupModal("Keys and mouse", &open, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const char* const rows[][2] = {{"left click", "select"}, {"drag an arrow", "move or scale"},
+        const char* const rows[][2] = {{"left click", "select"}, {"ctrl + click", "select more"},
+                                       {"double click", "pick one out of a group"}, {"drag an arrow", "move or scale"},
                                        {"right drag", "look around"}, {"right drag + WASD QE", "fly"},
                                        {"middle drag, wheel", "pan, go closer"}, {"W, E, R", "move, rotate, scale"},
                                        {"F", "focus the selection"}, {"Del, Ctrl+D", "delete, duplicate"},
+                                       {"Ctrl+G, Ctrl+Shift+G", "group, ungroup"}, {"Ctrl+A", "select all"},
                                        {"Ctrl+Z, Ctrl+Y", "undo, redo"}, {"Ctrl+S", "save"},
                                        {"F5", "play or stop"}, {"escape", "give the mouse back while playing"}};
         if (ImGui::BeginTable("keys", 2, ImGuiTableFlags_SizingFixedFit)) {

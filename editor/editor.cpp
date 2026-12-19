@@ -155,28 +155,56 @@ void Editor::openProject(const Project& project) {
                 k.fields.insert(k.fields.begin(), Level::scriptFields().begin(), Level::scriptFields().end());
             session_->kinds.push_back(std::move(k));
         }
+        Kind prefab{"prefab", "a copy of a prefab. it changes when the prefab does", {Level::rotationField()}};
+        if (type->runsScripts()) prefab.fields.insert(prefab.fields.begin(), Level::scriptFields().front());
+        session_->kinds.push_back(std::move(prefab));
         std::vector<std::string> scenes = project.scenes();
         bool hasStart = std::find(scenes.begin(), scenes.end(), project.start) != scenes.end();
         if (hasStart || !scenes.empty()) openScene(hasStart ? project.start : scenes.front());
     });
 }
 
-void Editor::openScene(const std::string& name) {
+Expanded Editor::Session::expanded(const Document::Entities& entities) const {
+    return expand(entities, [this](const std::string& name) {
+        // The file could still say otherwise until it is saved.
+        if (inPrefab && name == scene) throw std::runtime_error("a prefab cannot contain itself");
+        return project.prefab(name);
+    });
+}
+
+void Editor::openScene(const std::string& name, bool prefab) {
     stop();
-    attempt([&] {
+    Session& s = *session_;
+    const std::string scene = s.scene;
+    const bool inPrefab = s.inPrefab;
+    const bool opened = attempt([&] {
         // Everything that can fail comes first, so a broken file changes nothing.
-        Session& s = *session_;
+        s.scene = name;
+        s.inPrefab = prefab;
         Document fresh;
-        fresh.open(s.project.scenePath(name));
-        auto level = s.type->load(fresh.entities(), s.assets);
+        fresh.open(s.path());
+        Expanded source = s.expanded(fresh.entities());
+        auto level = s.type->load(source.entities, s.assets);
         s.document = std::move(fresh);
         s.level = std::move(level);
-        s.levelSource = s.document.entities();
+        s.levelSource = std::move(source);
+        s.levelDocument = s.document.entities();
         s.levelRevision = s.document.revision();
-        s.scene = name;
+        if (!prefab) s.backTo = name;
         dragAxis_ = -1;
+        treeFilter_.clear();
         frameSelection();
-        SDL_Log("opened %s / %s, %zu entities", s.project.name.c_str(), name.c_str(), s.levelSource.size());
+        SDL_Log("opened %s / %s%s, %zu entities", s.project.name.c_str(), prefab ? "prefab " : "", name.c_str(),
+                s.levelSource.entities.size());
+    });
+    if (!opened) s.scene = scene, s.inPrefab = inPrefab;
+}
+
+void Editor::leavePrefab() {
+    guarded([this] {
+        std::string scene = session_->backTo;
+        if (scene.empty()) scene = session_->project.start;
+        openScene(scene);
     });
 }
 
@@ -184,14 +212,16 @@ void Editor::rebuildLevel() {
     Session& s = *session_;
     if (s.scene.empty() || s.levelRevision == s.document.revision()) return;
     try {
-        s.level = s.type->load(s.document.entities(), s.assets);
-        s.levelSource = s.document.entities();
+        Expanded source = s.expanded(s.document.entities());
+        s.level = s.type->load(source.entities, s.assets);
+        s.levelSource = std::move(source);
+        s.levelDocument = s.document.entities();
     } catch (const std::exception& e) {
         // Not possible in this game, for example a second player.
         std::string what = e.what();
         if (what.starts_with("line ")) what = what.substr(what.find(": ") + 2);
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "undone: %s", what.c_str());
-        s.document.reject(s.levelSource);
+        s.document.reject(s.levelDocument);
     }
     s.levelRevision = s.document.revision();
 }
@@ -231,6 +261,10 @@ void Editor::openScript(const std::string& name) {
 void Editor::play(bool bot) {
     Session& s = *session_;
     if (s.scene.empty()) return;
+    if (s.inPrefab) {
+        SDL_Log("a prefab cannot be played, go back to a scene first");
+        return;
+    }
     s.document.endEdit();
     dragAxis_ = -1;
     s.stage = std::make_unique<Stage>(app_.renderer(), s.assets, app_.audio());
@@ -238,8 +272,9 @@ void Editor::play(bool bot) {
     s.stage->scenes = s.project.scenes();
     // The scene on screen plays as it is, saved or not.
     s.stage->loadScene = [&s](const std::string& name) {
-        return name == s.scene ? s.document.entities() : loadScene(s.project.scenePath(name));
+        return name == s.scene ? s.expanded(s.document.entities()).entities : s.project.scene(name);
     };
+    s.stage->loadPrefab = [&s](const std::string& name) { return s.project.prefab(name); };
     s.stage->loadScript = [&s](const std::string& name) {
         return name == s.script ? s.scriptText : readText(s.project.scriptPath(name));
     };
@@ -287,14 +322,80 @@ const Kind* Editor::findKind(const std::string& name) const {
     return nullptr;
 }
 
+Vec3 Editor::inFront() const {
+    Vec3 p = eye_ + cameraForward() * 10;
+    for (int i = 0; i < 3; ++i) p[i] = std::round(p[i] * 2) / 2;
+    return p;
+}
+
 void Editor::addEntity(const std::string& kind) {
     EntityDesc d;
     d.kind = kind;
-    // In front of the camera, on the half unit grid.
-    Vec3 p = eye_ + cameraForward() * 10;
-    for (int i = 0; i < 3; ++i) d.position[i] = std::round(p[i] * 2) / 2;
+    d.position = inFront();
     session_->document.add(std::move(d));
     scrollTree_ = true;
+}
+
+void Editor::addPrefab(const std::string& name) {
+    EntityDesc d;
+    d.kind = "prefab";
+    d.position = inFront();
+    // They are made to stand on the ground, so put it where the view meets that.
+    if (const Vec3 f = cameraForward(); eye_.y > 0 && f.y < -0.1f) {
+        const Vec3 p = eye_ + f * std::min(eye_.y / -f.y, 60.0f);
+        d.position = {std::round(p.x * 2) / 2, 0, std::round(p.z * 2) / 2};
+    }
+    d.set("prefab", name);
+    session_->document.add(std::move(d));
+    scrollTree_ = true;
+}
+
+void Editor::makePrefab(const std::string& name) {
+    attempt([&] {
+        Session& s = *session_;
+        // Its origin is on the ground in the middle.
+        Vec3 low{1e30f, 1e30f, 1e30f}, high = -low;
+        for (size_t i = 0; i < s.levelSource.entities.size(); ++i) {
+            if (!isSelected(i)) continue;
+            const Vec3 p = s.levelSource.entities[i].position, reach = reachOf(i);
+            for (int k = 0; k < 3; ++k) {
+                low[k] = std::min(low[k], p[k] - reach[k]);
+                high[k] = std::max(high[k], p[k] + reach[k]);
+            }
+        }
+        auto half = [](float v) { return std::round(v * 2) / 2; };
+        const Vec3 origin{half((low.x + high.x) / 2), std::round(low.y * 100) / 100, half((low.z + high.z) / 2)};
+
+        Document::Entities parts = s.document.selectedEntities();
+        const bool whole = !s.document.selectedGroup().empty();
+        for (EntityDesc& d : parts) {
+            place(d, -origin, {});
+            if (whole) d.erase("group");
+        }
+        std::filesystem::create_directories(s.project.folder + "/prefabs");
+        saveScene(s.project.prefabPath(name), parts);
+        EntityDesc copy;
+        copy.kind = "prefab";
+        copy.position = origin;
+        copy.set("prefab", name);
+        s.document.replaceSelected({copy});
+        scrollTree_ = true;
+        SDL_Log("made the prefab %s", name.c_str());
+    });
+}
+
+void Editor::unpackPrefab() {
+    attempt([&] {
+        Session& s = *session_;
+        const EntityDesc* d = s.document.selection();
+        if (!d || d->kind != "prefab") return;
+        Document::Entities parts = unpack(*d, [&](const std::string& name) { return s.project.prefab(name); });
+        const std::string group = s.document.freeGroup(*d->find("prefab"));
+        if (parts.size() > 1)
+            for (EntityDesc& part : parts) part.set("group", group);
+        s.document.replaceSelected(std::move(parts));
+        scrollTree_ = true;
+    });
 }
 
 void Editor::event(App& app, const SDL_Event& e) {
@@ -357,6 +458,6 @@ void Editor::frame(App& app, float dt) {
     }
 #endif
     const Session* s = session_.get();
-    std::string title = !s ? "kiln" : s->project.name + " / " + s->scene + (unsaved() ? " *" : "") + " - kiln";
+    std::string title = !s ? "kiln" : s->project.name + (s->inPrefab ? " / prefab " : " / ") + s->scene + (unsaved() ? " *" : "") + " - kiln";
     if (title != SDL_GetWindowTitle(app.window())) SDL_SetWindowTitle(app.window(), title.c_str());
 }

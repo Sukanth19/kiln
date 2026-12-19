@@ -17,6 +17,7 @@ void ScriptScene::enter(Stage& stage) {
     s.assets = &stage.assets;
     level_.populate(scene, stage.assets);
     s.load = stage.loadScript;
+    s.prefab = stage.loadPrefab;
     s.log = [](const std::string& text, bool error) {
         if (error) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", text.c_str());
         else SDL_Log("%s", text.c_str());

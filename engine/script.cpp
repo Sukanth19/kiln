@@ -256,10 +256,24 @@ struct ScriptHost::Impl {
         d.position = {number(state, 2), number(state, 3), number(state, 4)};
         readKeys(state, 5, d);
         std::string problem;
-        Entity e;
+        Entity e;  // the first one, for a prefab
+        std::vector<Entity> made;
         try {
-            e = host.level.add(d, *host.services.assets);
-            if (!host.attach(e)) problem = "its script failed";
+            const PrefabSource none = [](const std::string&) -> std::vector<EntityDesc> {
+                throw std::runtime_error("there are no prefabs here");
+            };
+            const std::vector<EntityDesc> all = expand({d}, host.services.prefab ? host.services.prefab : none).entities;
+            if (all.empty()) throw std::runtime_error("the prefab is empty");
+            if (host.level.registry.count() + all.size() > kMaxEntities) throw std::runtime_error("too many entities");
+            try {
+                for (const EntityDesc& one : all) made.push_back(host.level.add(one, *host.services.assets));
+            } catch (...) {  // all of it or nothing
+                for (Entity half : made) host.level.registry.destroy(half);
+                throw;
+            }
+            e = made[0];
+            for (Entity one : made)
+                if (host.level.registry.alive(one) && !host.attach(one)) problem = "its script failed";
         } catch (const std::runtime_error& error) {
             problem = error.what();
         }

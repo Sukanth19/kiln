@@ -1,0 +1,5 @@
+# a fire with its smoke
+box 0 0.12 0 size=1.4,0.25,1.4 color=0.3,0.28,0.28
+emitter 0 0.3 0 rate=70 color=1,0.4,0.08 glow=1 spread=0.35 speed=2 size=0.28 life=0.9 gravity=-2
+emitter 0 1.6 0 rate=7 color=0.35,0.35,0.38 spread=0.3 speed=1 size=0.35 life=3 gravity=-1.5
+light 0 1.2 0 color=1,0.5,0.15 strength=2.5 radius=8

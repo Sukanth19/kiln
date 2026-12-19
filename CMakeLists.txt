@@ -62,7 +62,7 @@ target_include_directories(lua SYSTEM PUBLIC ${lua_SOURCE_DIR}/src)
 add_compile_options(-Wall -Wextra -Wshadow)
 
 # No window or gpu needed: ecs, physics, levels, files.
-add_library(kiln_core engine/physics.cpp engine/scene_file.cpp engine/mesh_data.cpp engine/level.cpp
+add_library(kiln_core engine/physics.cpp engine/scene_file.cpp engine/prefab.cpp engine/mesh_data.cpp engine/level.cpp
   engine/project.cpp engine/script.cpp engine/mixer.cpp engine/particles.cpp)
 target_include_directories(kiln_core PUBLIC engine)
 target_link_libraries(kiln_core PRIVATE lua)

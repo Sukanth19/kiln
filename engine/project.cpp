@@ -98,6 +98,17 @@ std::vector<std::string> Project::scripts() const { return stems(folder + "/scri
 std::vector<std::string> Project::textures() const { return stems(folder + "/textures", ".png"); }
 std::vector<std::string> Project::meshes() const { return stems(folder + "/meshes", ".obj"); }
 
+std::vector<std::string> Project::prefabs() const { return stems(folder + "/prefabs", ".scene"); }
+
+std::vector<EntityDesc> Project::prefab(const std::string& which) const {
+    if (!validName(which) || !fs::exists(prefabPath(which))) throw std::runtime_error("there is no prefab called " + which);
+    return loadScene(prefabPath(which));
+}
+
+std::vector<EntityDesc> Project::scene(const std::string& which) const {
+    return expand(loadScene(scenePath(which)), [this](const std::string& p) { return prefab(p); }).entities;
+}
+
 Project Project::load(const std::string& folder) {
     const std::string file = folder + "/project.kiln";
     std::ifstream in(file);
@@ -149,7 +160,7 @@ fs::file_time_type Project::changed() const {
     std::error_code ec;
     fs::file_time_type last = fs::last_write_time(folder + "/project.kiln", ec);
     if (ec) last = fs::file_time_type::min();
-    for (const char* part : {"/scenes", "/scripts"})
+    for (const char* part : {"/scenes", "/prefabs", "/scripts"})
         for (const fs::directory_entry& f : fs::directory_iterator(folder + part, ec))
             if (const auto time = f.last_write_time(ec); !ec) last = std::max(last, time);
     return last;

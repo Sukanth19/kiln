@@ -1,4 +1,5 @@
 #pragma once
+#include "prefab.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -20,6 +21,11 @@ struct Project {
     std::string scriptPath(const std::string& script) const { return folder + "/scripts/" + script + ".lua"; }
     std::vector<std::string> scripts() const;
     std::vector<std::string> textures() const;
+    std::string prefabPath(const std::string& prefab) const { return folder + "/prefabs/" + prefab + ".scene"; }
+    std::vector<std::string> prefabs() const;
+    /// The lines of a scene with all prefabs filled in. Throws std::runtime_error.
+    std::vector<EntityDesc> scene(const std::string& which) const;
+    std::vector<EntityDesc> prefab(const std::string& which) const;
     void save() const;
     /// When something in it was last saved.
     std::filesystem::file_time_type changed() const;

@@ -9,7 +9,9 @@
 - [x] browser version, to try the engine without installing anything
 - [x] boxes that rotate and tumble, and ramps
 - [x] particles and glow
+- [x] projects with previews that can be copied, renamed and deleted
+- [x] prefabs, and groups in the editor
 
 ## later
 
-- [ ] prefabs, and grouping objects under a parent
+- [ ] parents that take their children along while playing

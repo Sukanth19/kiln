@@ -13,9 +13,7 @@ end
 function start()
   for i = 1, goal do
     local angle = i / goal * math.pi * 2
-    spawn("sphere", math.cos(angle) * 6.5, 0.8, math.sin(angle) * 6.5, {
-      radius = 0.35, trigger = true, color = {1, 0.8, 0.2}, glow = 0.5, name = "coin", script = "coin",
-    })
+    spawn("prefab", math.cos(angle) * 6.5, 0.8, math.sin(angle) * 6.5, {prefab = "coin"})
   end
 end
 
